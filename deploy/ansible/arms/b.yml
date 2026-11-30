@@ -1,0 +1,9 @@
+# Arm b of the produce staging runs: as a, with cache.produce.capacity 5 GiB: about 1.25 segments per hot log per worker (160 MiB per worker).
+# bin/table-driver.sh <scenario> with DEPLOY_ARGS="-e @/tmp/arm-b.yml" (copy this file to the controller); for the summary of the budgets
+# also export PRODUCE_CAPACITY=<total bytes> PRODUCE_WORKERS=32 PRODUCE_CLAIM_BYTES=<bytes claimed per segment> (see bin/budgets-summary.py).
+zilla_image: zilla-bisect:stack-8a5940d
+zilla_image_loaded: true
+zilla_pin_cache_directory: false
+zilla_produce_tmpfs_gib: 16
+zilla_start_args: -Pzilla.binding.mqtt.session.state.store.enabled=true -Pzilla.binding.kafka.cache.produce.segment.bytes=8388608 -Pzilla.binding.kafka.cache.produce.capacity=5368709120
+zilla_crash_dir: /var/log/zilla-crash

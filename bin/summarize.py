@@ -73,13 +73,13 @@ def read_ms(path):
     return found
 
 
-def host_rate(role, name):
+def host_rate(role, name, first='t0', last='t1'):
     """Counter rate per second: for every client host, the counter delta over the interval between that host's own two reads,
     summed over the hosts. None when a page has no read time (a run from before the timestamps)."""
     total = 0.0
     pages = 0
-    for t1_path in glob.glob(os.path.join(run_dir, 'metrics', f'{role}-*-t1.txt')):
-        t0_path = t1_path[:-len('t1.txt')] + 't0.txt'
+    for t1_path in glob.glob(os.path.join(run_dir, 'metrics', f'{role}-*-{last}.txt')):
+        t0_path = t1_path[:-len(f'{last}.txt')] + f'{first}.txt'
         a, b = read_ms(t0_path), read_ms(t1_path)
         if a is None or b is None or b <= a:
             return None
@@ -139,6 +139,12 @@ def n(v):
     return None if v in (None, '', 'null') else round(float(v), 2)
 
 
+ev = {}
+if os.path.exists(os.path.join(run_dir, 'events.txt')):
+    for line in open(os.path.join(run_dir, 'events.txt')):
+        p = line.split()
+        if len(p) == 2:
+            ev[p[1]] = int(p[0])
 window = values['window_s']
 summary = {'run_id': values['run_id'], 'scenario': scenario.get('NAME'), 'mode': values['mode'], 'window_s': window}
 summary['broker'] = values['broker']
@@ -179,12 +185,6 @@ else:
     # offset series minus the probe's own messages. The coarse values divide by the whole-second window and are kept beside them.
     sent_rate = host_rate('pub', 'pub') or sent / window
     recv_rate = host_rate('sub', 'recv') or recv / window
-    ev = {}
-    if os.path.exists(os.path.join(run_dir, 'events.txt')):
-        for line in open(os.path.join(run_dir, 'events.txt')):
-            p = line.split()
-            if len(p) == 2:
-                ev[p[1]] = int(p[0])
     kafka_slope = slope_per_s(offsets_points(scenario.get('KAFKA_TOPIC', 'mqtt-devices'), ev.get('t0', 0), ev.get('t1', 0))) \
         if 't0' in ev and 't1' in ev else None
     kafka_rate = kafka_slope - probe_msgs / window if kafka_slope is not None else kafka_records / window
@@ -215,6 +215,24 @@ else:
         if probe else None,
     })
 
+
+idle_path = os.path.join(run_dir, 'idle.json')
+if values['mode'] != 'conn' and os.path.exists(idle_path):
+    # the pause/probe/resume phase (IDLE_GAP_S): what the probe sent against the Kafka records it added while no load ran, and the
+    # rate of the resumed load measured the same way as the window
+    idle = json.load(open(idle_path))
+    probe_idle = idle.get('probe') or {}
+    added = idle['kafka_end_offsets_after_probe'] - idle['kafka_end_offsets_before_probe']
+    resumed_slope = slope_per_s(offsets_points(scenario.get('KAFKA_TOPIC', 'mqtt-devices'), ev.get('resume_t0', 0), ev.get('resume_t1', 0))) \
+        if 'resume_t0' in ev and 'resume_t1' in ev else None
+    summary['idle_phase'] = {
+        'mode': idle['mode'], 'gap_s': idle['gap_s'],
+        'probe': {k: probe_idle.get(k) for k in ('qos', 'connections', 'sent', 'acked', 'timed_out', 'connect_failed', 'disconnected')},
+        'probe_kafka_records_added': added,
+        'probe_all_in_kafka': bool(probe_idle) and added == probe_idle.get('sent'),
+        'resumed_sent_msg_rate': round(host_rate('pub', 'pub', 'r0', 'r1') or 0, 1),
+        'resumed_kafka_msg_rate': round(resumed_slope, 1) if resumed_slope is not None else None,
+    }
 
 
 def emqx_action(label):

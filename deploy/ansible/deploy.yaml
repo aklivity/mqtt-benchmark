@@ -184,7 +184,7 @@
             # <engine cache dir>/kafka. zilla_engine_tmpfs_gib > 0 puts the engine directory (stream rings data<N>, buffers<N>, events<N>,
             # metrics) on a tmpfs and pins the engine cache directory to its original absolute path, so the cache stays on disk.
             engine_tmpfs_args: "{{ '--tmpfs /dev/shm/zilla-engine:rw,mode=1777,size=' ~ zilla_engine_tmpfs_gib ~ 'g' if zilla_engine_tmpfs_gib | int > 0 else '' }}"
-            directory_start_args: "{{ '-Pzilla.engine.directory=/dev/shm/zilla-engine -Pzilla.engine.cache.directory=/var/run/zilla/cache' if zilla_engine_tmpfs_gib | int > 0 else '' }}"
+            directory_start_args: "{{ ('-Pzilla.engine.directory=/dev/shm/zilla-engine' ~ (' -Pzilla.engine.cache.directory=/var/run/zilla/cache' if zilla_pin_cache_directory | bool else '')) if zilla_engine_tmpfs_gib | int > 0 else '' }}"
             # zilla_produce_tmpfs_gib > 0 also puts the Kafka produce staging directory on its own tmpfs, with small segments
             produce_tmpfs_args: "{{ '--tmpfs /dev/shm/zilla-produce:rw,mode=1777,size=' ~ zilla_produce_tmpfs_gib ~ 'g' if zilla_produce_tmpfs_gib | int > 0 else '' }}"
             produce_index_arg: "{{ '-Pzilla.binding.kafka.cache.produce.segment.index.bytes=' ~ zilla_produce_segment_index_bytes if zilla_produce_segment_index_bytes | int > 0 else '' }}"

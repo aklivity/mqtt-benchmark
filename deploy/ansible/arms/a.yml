@@ -1,0 +1,9 @@
+# Arm a of the produce staging runs: a separate 16 GiB produce tmpfs with 8 MiB segments and the derived default capacity.
+# bin/table-driver.sh <scenario> with DEPLOY_ARGS="-e @/tmp/arm-a.yml" (copy this file to the controller); for the summary of the budgets
+# also export PRODUCE_CAPACITY=<total bytes> PRODUCE_WORKERS=32 PRODUCE_CLAIM_BYTES=<bytes claimed per segment> (see bin/budgets-summary.py).
+zilla_image: zilla-bisect:stack-8a5940d
+zilla_image_loaded: true
+zilla_pin_cache_directory: false
+zilla_produce_tmpfs_gib: 16
+zilla_start_args: -Pzilla.binding.mqtt.session.state.store.enabled=true -Pzilla.binding.kafka.cache.produce.segment.bytes=8388608
+zilla_crash_dir: /var/log/zilla-crash

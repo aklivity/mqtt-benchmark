@@ -1,0 +1,9 @@
+# Arm a0 of the produce staging runs: plain defaults: no produce tmpfs (the produce directory defaults to a place under the engine directory, on the 24 GiB engine tmpfs), no capacity, no segment size.
+# bin/table-driver.sh <scenario> with DEPLOY_ARGS="-e @/tmp/arm-a0.yml" (copy this file to the controller); for the summary of the budgets
+# also export PRODUCE_CAPACITY=<total bytes> PRODUCE_WORKERS=32 PRODUCE_CLAIM_BYTES=<bytes claimed per segment> (see bin/budgets-summary.py).
+zilla_image: zilla-bisect:stack-8a5940d
+zilla_image_loaded: true
+zilla_pin_cache_directory: false
+zilla_produce_tmpfs_gib: 0
+zilla_start_args: -Pzilla.binding.mqtt.session.state.store.enabled=true
+zilla_crash_dir: /var/log/zilla-crash

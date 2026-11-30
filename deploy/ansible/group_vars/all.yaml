@@ -48,6 +48,9 @@ zilla_produce_segment_index_bytes: 0
 # the core is written inside the container's mount namespace, i.e. into this directory) and the container gets an unlimited core size.
 # Empty keeps the defaults. A core of a 12 GiB heap is large: the root volume has room, and file-backed shared mappings (the tmpfs rings) are not in it.
 zilla_crash_dir: ""
+# true pins zilla.engine.cache.directory to /var/run/zilla/cache when the engine directory moves to a tmpfs (images whose zilla.properties does not
+# set it); false leaves the image's own value (images that set it to /var/lib/zilla/cache keep the fetch cache on the root volume either way)
+zilla_pin_cache_directory: true
 zilla_diagnostics: false
 # false: with zilla_diagnostics, record only the GC log. For images whose runtime has no jdk.jfr module
 zilla_jfr: true

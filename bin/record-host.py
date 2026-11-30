@@ -173,7 +173,7 @@ def sample_threads(pid, f, nspid):
             continue   # the thread ended between listing and reading
 
 
-MAP_CLASSES = (('produce', '/dev/shm/zilla-produce'), ('engine', '/dev/shm/zilla-engine'), ('cache', '/var/run/zilla/cache'))
+MAP_CLASSES = (('produce', '/dev/shm/zilla-produce'), ('produce', '/kafka-produce/'), ('engine', '/dev/shm/zilla-engine'), ('cache', '/var/run/zilla/cache'), ('cache', '/var/lib/zilla/cache'))
 
 
 def map_stats(lines):

@@ -35,6 +35,15 @@ class MapStatsTest(unittest.TestCase):
         self.assertEqual(cols['cache_mib'], '16')
         self.assertEqual(cols['other_files'], '1')
 
+    def test_produce_under_the_engine_directory_and_the_image_cache_directory(self):
+        cols = dict(c.split('=') for c in map_stats([
+            '7f0000000000-7f0000800000 rw-s 00000000 00:2b 11 /dev/shm/zilla-engine/.zilla/engine/kafka-produce/south/mqtt-devices-0-3/0.log',
+            '7f0000800000-7f0001000000 rw-s 00000000 00:2b 12 /dev/shm/zilla-engine/data0',
+            '7f0001000000-7f0002000000 rw-s 00000000 fd:01 14 /var/lib/zilla/cache/kafka/mqtt-devices-0/0.log']))
+        self.assertEqual(cols['produce_mib'], '8')
+        self.assertEqual(cols['engine_mib'], '8')
+        self.assertEqual(cols['cache_mib'], '16')
+
     def test_empty(self):
         cols = dict(c.split('=') for c in map_stats([]))
         self.assertEqual(cols['mappings'], '0')

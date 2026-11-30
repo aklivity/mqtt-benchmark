@@ -4,6 +4,8 @@
 emqtt-bench does not report publish latency (its publish_latency counter stays at 0), so the benchmark runs this
 probe next to the load. Each probe connection publishes once per second (like a benchmark client) and times every
 publish until the broker completes it:
+  QoS 0  PUBLISH, then PINGREQ -> PINGRESP (the broker has read the PUBLISH; there is no acknowledgement of the PUBLISH itself, so
+         "acked" counts the PINGRESPs and whether the messages reached Kafka is checked by the end offsets, see bin/run-scenario.sh)
   QoS 1  PUBLISH -> PUBACK
   QoS 2  PUBLISH -> PUBREC, PUBREL -> PUBCOMP (the whole exchange; the time to PUBREC is reported too)
 Each connection has one publish in flight at a time, like emqtt-bench with INFLIGHT=1. No dependencies; MQTT 3.1.1
@@ -19,9 +21,9 @@ import asyncio, json, os, struct, sys, time
 HOST, PORT, CONNS, DURATION, RUN = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), float(sys.argv[4]), sys.argv[5]
 PAYLOAD = b'x' * (int(sys.argv[6]) if len(sys.argv) > 6 else 1024)
 QOS = int(sys.argv[7]) if len(sys.argv) > 7 else 1
-assert QOS in (1, 2), 'qos must be 1 or 2'
+assert QOS in (0, 1, 2), 'qos must be 0, 1 or 2'
 ACK_TIMEOUT = 10.0   # for the whole exchange
-PUBACK, PUBREC, PUBCOMP = 4, 5, 7
+PUBACK, PUBREC, PUBCOMP, PINGRESP = 4, 5, 7, 13
 samples, pubrec_samples = [], []
 stats = {'sent': 0, 'acked': 0, 'timed_out': 0, 'connect_failed': 0, 'disconnected': 0}
 
@@ -64,6 +66,14 @@ async def expect(reader, ptype, pid, deadline):
             return
 
 
+async def expect_type(reader, ptype, deadline):
+    """Read until a packet of type ptype arrives (QoS 0 has no packet ID to match)."""
+    while True:
+        first, _ = await asyncio.wait_for(read_packet(reader), max(0.0, deadline - time.monotonic()))
+        if first >> 4 == ptype:
+            return
+
+
 async def client(i, start_at):
     await asyncio.sleep(max(0.0, start_at - time.monotonic()))
     cid = f'{RUN}-probe-{i}'
@@ -85,11 +95,15 @@ async def client(i, start_at):
             tick = time.monotonic()
             deadline = tick + ACK_TIMEOUT
             pid = pid % 65535 + 1
-            writer.write(packet(0x30 | QOS << 1, utf8(topic) + struct.pack('>H', pid) + PAYLOAD))
+            writer.write(packet(0x30 | QOS << 1, utf8(topic) + (struct.pack('>H', pid) if QOS else b'') + PAYLOAD))
+            if QOS == 0:
+                writer.write(packet(0xC0, b''))   # PINGREQ: its PINGRESP follows the PUBLISH on the connection
             await writer.drain()
             stats['sent'] += 1
             try:
-                if QOS == 1:
+                if QOS == 0:
+                    await expect_type(reader, PINGRESP, deadline)
+                elif QOS == 1:
                     await expect(reader, PUBACK, pid, deadline)
                 else:
                     await expect(reader, PUBREC, pid, deadline)

@@ -44,5 +44,26 @@ class SummarizeTest(unittest.TestCase):
             self.assertAlmostEqual(summary['kafka_msg_rate'], 100000.0, delta=1500)
 
 
+    def test_idle_phase_reports_probe_in_kafka_and_resumed_rates(self):
+        with tempfile.TemporaryDirectory() as d:
+            build_run(d)
+            t0 = 1_000_000_000_000
+            with open(os.path.join(d, 'events.txt'), 'a') as f:
+                f.write(f'{t0 + 100000} resume_t0\n{t0 + 400000} resume_t1\n')
+            for host in ('0', '1'):
+                for label, ms, count in (('r0', t0 + 100000, 1000), ('r1', t0 + 400000, 1000 + 50000 * 300)):
+                    open(os.path.join(d, 'metrics', f'pub-{host}-{label}.txt'), 'w').write(f'pub {count}\n# read_ms {ms}\n')
+            json.dump({'mode': 'pause', 'gap_s': 45, 'probe': {'qos': 1, 'connections': 100, 'sent': 3000, 'acked': 3000},
+                       'kafka_end_offsets_before_probe': 5000, 'kafka_end_offsets_after_probe': 8000}, open(os.path.join(d, 'idle.json'), 'w'))
+            scenario = os.path.join(d, 's.env')
+            open(scenario, 'w').write('NAME=s\nPUBLISHERS=100000\nSUBSCRIBERS=0\nQOS=1\nPAYLOAD_BYTES=1024\nKAFKA_TOPIC=mqtt-devices\n')
+            out = subprocess.run([sys.executable, '-I', os.path.join(HERE, 'summarize.py'), d, scenario], check=True, capture_output=True, text=True)
+            idle = json.loads(out.stdout)['idle_phase']
+            self.assertTrue(idle['probe_all_in_kafka'])
+            self.assertEqual(idle['probe_kafka_records_added'], 3000)
+            self.assertEqual(idle['resumed_sent_msg_rate'], 100000.0)
+            self.assertIsNotNone(idle['resumed_kafka_msg_rate'])
+
+
 if __name__ == '__main__':
     unittest.main()

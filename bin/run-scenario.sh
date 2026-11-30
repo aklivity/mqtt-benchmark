@@ -38,6 +38,8 @@
 #                             partition of every mqtt-* topic every OFFSET_INTERVAL_S (10) seconds
 #   locations.txt, ebs-*.json where the Zilla cache and the Kafka log live, and the volume type, IOPS and throughput
 #   puback-probe.json, puback-probe-progress.txt   the probe summary (waited for up to 60 s) and its counters every 5 s
+# IDLE_GAP_S=<seconds> adds a pause, probe and resume phase after the window (IDLE_MODE=pause|reconnect, IDLE_PROBE_S, RESUME_WARMUP_S,
+# RESUME_S; see idle_phase below).
 # SESSION_EXPIRY_S=<seconds> (MQTT 5 with CLEAN_SESSION=false) passes emqtt-bench -x, so every client's session persists.
 # WAIT_BEFORE_PUBLISHING=true (default) makes each emqtt-bench instance publish only once all its connections are up;
 # false lets each publisher start as soon as it is connected.
@@ -128,6 +130,17 @@ bench() {  # bench <host index> <name> <api port> <args...>
   on "${CLIENTS[$k]}" "docker run -d --name $name --network host --ulimit nofile=1048576:1048576 $BENCH_IMAGE $* \
     $COMMON --prometheus --restapi $port" >/dev/null; }
 
+start_publishers() {   # the same client ids every time: the prefix and the sequence start of a host do not change
+  local k c start
+  for k in "${!CLIENTS[@]}"; do
+    if [ "$PLACEMENT" = first ]; then [ "$k" -eq 0 ] && c=$PUBLISHERS || c=0; start=1
+    else c=$(share "$PUBLISHERS" "$k"); start=$(first "$PUBLISHERS" "$k"); fi
+    [ "$c" -gt 0 ] || continue
+    bench "$k" bench-pub $PUB_API pub -c "$c" -R $(( (PUB_CONN_RATE + N - 1) / N )) -n "$start" --prefix "'$RUN_ID-p-'" \
+      -t "'$PUB_TOPIC'" -q "$QOS" -s "$BODY" -I "$PUBLISH_INTERVAL_MS" -F "$INFLIGHT" -w "$WAIT_BEFORE_PUBLISHING" $HDRS
+    log "client $k: $c publishers from #$start"
+  done
+}
 DIAG_DIR="$OUT/diagnostics"
 diag() { [ "$DIAG" = 1 ] || return 0; "$@" || log "diagnostic failed: $*"; }
 # JAVA_TOOL_OPTIONS= keeps jcmd's own JVM from starting a second GC log and recording on the same files
@@ -252,6 +265,52 @@ rec_stop() {
   ont "$BROKER_PUB" "tar czf - -C $REC_DIR broker \$(test -d $REC_DIR/tmpfs && echo tmpfs)" < /dev/null > "$OUT/recorder-broker.tgz" || log "recorder: broker tarball failed"
   ont "$KAFKA_PUB" "tar czf - -C $REC_DIR kafka offsets" < /dev/null > "$OUT/recorder-kafka.tgz" || log "recorder: kafka tarball failed"
 }
+# IDLE_GAP_S (pubsub only): after the measurement window the publishers stop (IDLE_MODE=pause freezes the bench-pub containers, their
+# connections stay open; IDLE_MODE=reconnect removes them, so every connection closes), nothing is sent for IDLE_GAP_S seconds, the probe
+# publishes for IDLE_PROBE_S seconds on its own connections while the end offsets are read before and after (the Kafka records the probe
+# added must equal what it sent), then the same client ids come back (unpause, or new bench-pub with the same prefix and sequence)
+# and the rate is measured again for RESUME_S seconds after RESUME_WARMUP_S. The reconnect variant keeps sessions with
+# MQTT_VERSION=5 CLEAN_SESSION=false SESSION_EXPIRY_S=<seconds> in the scenario. Writes idle.json; bin/summarize.py reports it.
+idle_phase() {
+  local k mode=${IDLE_MODE:-pause} ik0 ik1
+  log "idle phase: $mode the publishers for ${IDLE_GAP_S}s"
+  ev idle_start
+  for k in "${!CLIENTS[@]}"; do
+    if [ "$mode" = reconnect ]; then on "${CLIENTS[$k]}" "docker rm -f bench-pub >/dev/null"; else on "${CLIENTS[$k]}" "docker pause bench-pub >/dev/null"; fi
+  done
+  sleep "$IDLE_GAP_S"
+  ik0=$(offsets "$OUT/offsets-idle0.txt")
+  ev idle_probe_start
+  ont "${CLIENTS[0]}" "python3 /opt/mqtt-benchmark/puback-probe.py $BROKER_IP $MQTT_PORT $PROBE_CONNECTIONS ${IDLE_PROBE_S:-30} $RUN_ID-idle $PAYLOAD_BYTES $QOS \
+    > /tmp/probe-idle-$RUN_ID.json 2>/tmp/probe-idle-$RUN_ID.err < /dev/null" || log "idle probe did not finish"
+  sleep 5   # the last records reach Kafka
+  ik1=$(offsets "$OUT/offsets-idle1.txt")
+  ev idle_probe_done
+  ont "${CLIENTS[0]}" "cat /tmp/probe-idle-$RUN_ID.json" > "$OUT/puback-probe-idle.json" 2>/dev/null || true
+  if [ "$mode" = reconnect ]; then
+    start_publishers
+    CONNECTED=$(wait_for pub connect_succ "$PUBLISHERS" $(( PUBLISHERS / PUB_CONN_RATE * 3 + 120 )))
+    log "publishers reconnected: $CONNECTED/$PUBLISHERS"
+  else
+    for k in "${!CLIENTS[@]}"; do on "${CLIENTS[$k]}" "docker unpause bench-pub >/dev/null"; done
+  fi
+  ev resume_start
+  sleep "${RESUME_WARMUP_S:-30}"
+  ev resume_t0; snapshot r0
+  log "measuring the resumed load for ${RESUME_S:-300}s"
+  sleep "${RESUME_S:-300}"
+  ev resume_t1; snapshot r1
+  python3 - "$OUT" "$mode" "$IDLE_GAP_S" "$ik0" "$ik1" <<'PY'
+import json, os, sys
+out, mode, gap, k0, k1 = sys.argv[1:6]
+try:
+    probe = json.load(open(os.path.join(out, 'puback-probe-idle.json')))
+except Exception:
+    probe = {}
+json.dump({'mode': mode, 'gap_s': int(gap), 'probe': probe, 'kafka_end_offsets_before_probe': int(k0), 'kafka_end_offsets_after_probe': int(k1)},
+          open(os.path.join(out, 'idle.json'), 'w'), indent=1)
+PY
+}
 
 log "run $RUN_ID ($MODE) on $N client hosts"
 ev run_start
@@ -297,14 +356,7 @@ else
   # so the payload on the wire is still PAYLOAD_BYTES. Without subscribers there is no timestamp.
   if [ "$SUBSCRIBERS" -gt 0 ]; then HDRS="--payload-hdrs ts"; BODY=$((PAYLOAD_BYTES - 8)); else HDRS=""; BODY=$PAYLOAD_BYTES; fi
   ev ramp_start   # publishers (and, with WAIT_BEFORE_PUBLISHING=true, their start) follow the connection ramp
-  for k in "${!CLIENTS[@]}"; do
-    if [ "$PLACEMENT" = first ]; then [ "$k" -eq 0 ] && c=$PUBLISHERS || c=0; start=1
-    else c=$(share "$PUBLISHERS" "$k"); start=$(first "$PUBLISHERS" "$k"); fi
-    [ "$c" -gt 0 ] || continue
-    bench "$k" bench-pub $PUB_API pub -c "$c" -R $(( (PUB_CONN_RATE + N - 1) / N )) -n "$start" --prefix "'$RUN_ID-p-'" \
-      -t "'$PUB_TOPIC'" -q "$QOS" -s "$BODY" -I "$PUBLISH_INTERVAL_MS" -F "$INFLIGHT" -w "$WAIT_BEFORE_PUBLISHING" $HDRS
-    log "client $k: $c publishers from #$start"
-  done
+  start_publishers
   CONNECTED=$(wait_for pub connect_succ "$PUBLISHERS" $(( PUBLISHERS / PUB_CONN_RATE * 3 + 120 )))
   ev ramp_end
   log "publishers connected: $CONNECTED/$PUBLISHERS (connect_fail=$(total pub connect_fail))"
@@ -338,6 +390,7 @@ if [ "$MODE" = pubsub ] && [ "$PROBE_CONNECTIONS" -gt 0 ]; then
   on "${CLIENTS[0]}" "cat /tmp/probe-$RUN_ID.progress /tmp/probe-$RUN_ID.err" > "$OUT/puback-probe-progress.txt" 2>/dev/null || true
   ev probe_done
 fi
+if [ "$MODE" = pubsub ] && [ -n "${IDLE_GAP_S:-}" ] && [ "$ABORTED" != 1 ]; then idle_phase; fi
 rec rec_stop; rec rec_cloudwatch
 
 W="$((T1 - T0))s"
