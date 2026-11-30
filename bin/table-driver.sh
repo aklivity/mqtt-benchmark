@@ -69,6 +69,7 @@ for s in "$@"; do
   # per-worker cpu from the recorder's per-thread samples joined to the dumps' thread ids (see bin/worker-cpu.py)
   python3 -I bin/worker-cpu.py "results/$RUN" --series "results/$RUN/worker-cpu-series.tsv" > "results/$RUN/worker-cpu.txt" 2>&1 || true
   python3 -I bin/tmpfs-summary.py "results/$RUN" > "results/$RUN/tmpfs-summary.txt" 2>&1 || true
+  python3 -I bin/budgets-summary.py "results/$RUN" ${PRODUCE_CAPACITY:+--capacity "$PRODUCE_CAPACITY"} ${PRODUCE_WORKERS:+--workers "$PRODUCE_WORKERS"} ${PRODUCE_CLAIM_BYTES:+--claim-bytes "$PRODUCE_CLAIM_BYTES"} > "results/$RUN/budgets-summary.txt" 2>&1 || true
   for t in mqtt-devices mqtt-sessions mqtt-retained mqtt-messages; do echo -n "$t=" >> "results/$RUN/offsets-all.txt"; ssh "${SSHO[@]}" ubuntu@$KAFKA "docker exec kafka /opt/kafka/bin/kafka-get-offsets.sh --bootstrap-server localhost:9092 --topic $t" 2>/dev/null | awk -F: '{s+=$3} END{print s+0}' >> "results/$RUN/offsets-all.txt"; done
   if [ -n "${CRASH_DIR:-}" ]; then   # CRASH_DIR=<host dir of zilla_crash_dir>: keep what a JVM crash left (hs_err files, cores) before the next deploy
     ssh "${SSHO[@]}" ubuntu@$BROKER "ls -la $CRASH_DIR; cat $CRASH_DIR/hs_err*.log 2>/dev/null" > "results/$RUN/crash-dir.txt" 2>&1 || true

@@ -166,6 +166,11 @@ rec_tmpfs() {   # a guard on each tmpfs the Zilla container has (engine and prod
       sudo nohup python3 $REC_DIR/tmpfs-guard.py /proc/\$pid/root$path $REC_DIR/tmpfs --name $name $gib > /dev/null 2>&1 < /dev/null &
       fi" < /dev/null
   done
+  # the engine's per-worker budgets files (the produce budget among them), every BUDGETS_INTERVAL_S seconds; read from outside the container
+  on "$BROKER_PUB" "cat > $REC_DIR/budgets-sampler.py" < bin/budgets-sampler.py
+  on "$BROKER_PUB" "pid=\$(pgrep -x java | head -1); if [ -n \"\$pid\" ] && sudo test -d /proc/\$pid/root/dev/shm/zilla-engine; then
+    sudo nohup python3 $REC_DIR/budgets-sampler.py /proc/\$pid/root/dev/shm/zilla-engine $REC_DIR/tmpfs --interval ${BUDGETS_INTERVAL_S:-15} > /dev/null 2>&1 < /dev/null &
+    fi" < /dev/null
 }
 tmpfs_aborted() {   # 0 when the guard on the Zilla host has asked for the run to stop; prints why
   ont "$BROKER_PUB" "cat $REC_DIR/tmpfs/abort 2>/dev/null" < /dev/null
