@@ -88,6 +88,7 @@ class ProbeTest(unittest.TestCase):
             self.assertGreater(result['sent'], 0)
             self.assertEqual(result['acked'], result['sent'], f'qos {qos}')
             self.assertEqual(result['timed_out'], 0)
+            self.assertIsNotNone(result['first_ack_ms'])
             self.assertEqual(broker.published[qos], result['sent'])
 
 

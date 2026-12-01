@@ -12,6 +12,8 @@ Each connection has one publish in flight at a time, like emqtt-bench with INFLI
 over plain TCP.
 
 Usage: puback-probe.py <host> <port> <connections> <duration_s> <run_id> [payload_bytes] [qos]
+PROBE_ACK_TIMEOUT_S (default 10) is how long a publish may wait for its acknowledgement before it counts as timed out; the summary also reports
+first_ack_ms, the time from the start of the probe to its first completed publish.
 With PROBE_PROGRESS=<file> it also appends one JSON line every 5 s (epoch ms and the running counters), to see the rate over time.
 Writes a JSON summary to stdout: qos, sent, acked (completed), timed_out, connect_failed, disconnected,
 avg/p50/p90/p99/p999/max in ms, and for QoS 2 the same percentiles up to PUBREC under "pubrec".
@@ -22,7 +24,9 @@ HOST, PORT, CONNS, DURATION, RUN = sys.argv[1], int(sys.argv[2]), int(sys.argv[3
 PAYLOAD = b'x' * (int(sys.argv[6]) if len(sys.argv) > 6 else 1024)
 QOS = int(sys.argv[7]) if len(sys.argv) > 7 else 1
 assert QOS in (0, 1, 2), 'qos must be 0, 1 or 2'
-ACK_TIMEOUT = 10.0   # for the whole exchange
+ACK_TIMEOUT = float(os.environ.get('PROBE_ACK_TIMEOUT_S', '10'))   # for the whole exchange
+STARTED = time.monotonic()
+first_ack_ms = []   # time from the start of the probe to its first completed publish
 PUBACK, PUBREC, PUBCOMP, PINGRESP = 4, 5, 7, 13
 samples, pubrec_samples = [], []
 stats = {'sent': 0, 'acked': 0, 'timed_out': 0, 'connect_failed': 0, 'disconnected': 0}
@@ -113,6 +117,8 @@ async def client(i, start_at):
                     await expect(reader, PUBCOMP, pid, deadline)
                 samples.append((time.monotonic() - tick) * 1000)
                 stats['acked'] += 1
+                if not first_ack_ms:
+                    first_ack_ms.append((time.monotonic() - STARTED) * 1000)
             except asyncio.TimeoutError:
                 # The exchange is abandoned. A late PUBACK/PUBREC/PUBCOMP for this packet ID is skipped by expect(),
                 # since the next publish uses the next packet ID.
@@ -151,7 +157,8 @@ async def main():
     await asyncio.gather(*(client(i, t0 + i / max(CONNS, 1)) for i in range(CONNS)))
     if ticker:
         ticker.cancel()
-    out = dict(stats, qos=QOS, connections=CONNS, duration_s=DURATION, **percentiles(samples))
+    out = dict(stats, qos=QOS, connections=CONNS, duration_s=DURATION, ack_timeout_s=ACK_TIMEOUT,
+               first_ack_ms=round(first_ack_ms[0], 1) if first_ack_ms else None, **percentiles(samples))
     if QOS == 2:
         out['pubrec'] = percentiles(pubrec_samples)
     print(json.dumps(out))

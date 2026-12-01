@@ -227,7 +227,8 @@ if values['mode'] != 'conn' and os.path.exists(idle_path):
         if 'resume_t0' in ev and 'resume_t1' in ev else None
     summary['idle_phase'] = {
         'mode': idle['mode'], 'gap_s': idle['gap_s'],
-        'probe': {k: probe_idle.get(k) for k in ('qos', 'connections', 'sent', 'acked', 'timed_out', 'connect_failed', 'disconnected')},
+        'probe': {k: probe_idle.get(k) for k in ('qos', 'connections', 'sent', 'acked', 'timed_out', 'connect_failed', 'disconnected',
+                                                 'first_ack_ms', 'ack_timeout_s', 'p50_ms', 'p99_ms', 'max_ms')},
         'probe_kafka_records_added': added,
         'probe_all_in_kafka': bool(probe_idle) and added == probe_idle.get('sent'),
         'resumed_sent_msg_rate': round(host_rate('pub', 'pub', 'r0', 'r1') or 0, 1),

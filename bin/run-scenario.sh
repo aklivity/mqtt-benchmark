@@ -281,7 +281,7 @@ idle_phase() {
   sleep "$IDLE_GAP_S"
   ik0=$(offsets "$OUT/offsets-idle0.txt")
   ev idle_probe_start
-  ont "${CLIENTS[0]}" "python3 /opt/mqtt-benchmark/puback-probe.py $BROKER_IP $MQTT_PORT $PROBE_CONNECTIONS ${IDLE_PROBE_S:-30} $RUN_ID-idle $PAYLOAD_BYTES $QOS \
+  ont "${CLIENTS[0]}" "PROBE_ACK_TIMEOUT_S=${IDLE_PROBE_ACK_TIMEOUT_S:-30} python3 /opt/mqtt-benchmark/puback-probe.py $BROKER_IP $MQTT_PORT $PROBE_CONNECTIONS ${IDLE_PROBE_S:-30} $RUN_ID-idle $PAYLOAD_BYTES $QOS \
     > /tmp/probe-idle-$RUN_ID.json 2>/tmp/probe-idle-$RUN_ID.err < /dev/null" || log "idle probe did not finish"
   sleep 5   # the last records reach Kafka
   ik1=$(offsets "$OUT/offsets-idle1.txt")
