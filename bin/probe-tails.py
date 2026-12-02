@@ -403,7 +403,7 @@ def report(run, stage, thresholds, out=sys.stdout):
             w(f'  the per-second share of slow publishes is the same in every second ({next(iter(slowness.values())):.2f}): nothing to correlate')
             series = {}
         for n, r, tops, mean, k in correlate(slowness, series):
-            w(f'  {n}: ' + (f'no correlation computed (constant series or fewer than 3 shared seconds, n {k})' if r is None else f'r {r:+.2f}, slowest-10 mean {tops:.1f}, overall mean {mean:.1f} (n {k})'))
+            w(f'  {n}: ' + (f'no correlation computed (constant series or fewer than 3 shared seconds, n {k})' if r is None or tops is None or mean is None else f'r {r:+.2f}, slowest-10 mean {tops:.1f}, overall mean {mean:.1f} (n {k})'))
         if missing:
             w('not collected in this run:', '; '.join(missing))
     return 0
