@@ -1,6 +1,9 @@
 # EMQX as a baseline broker: one rule forwards every message published on device/#
 # to the Kafka topic mqtt-devices. Everything not set here is an EMQX default, including the Kafka producer settings
-# (async, memory buffer, max_inflight 10, required_acks all_isr, no compression).
+# (async, memory buffer, max_inflight 10, required_acks all_isr, no compression), except what the arm sets:
+#   emqx_query_mode: async (default) or sync (the PUBACK waits for Kafka; verified against EMQX 6.3.3: with Kafka paused a sync PUBACK takes
+#   sync_query_timeout, an async one is unaffected), emqx_sync_query_timeout (only used by sync; EMQX default 5s),
+#   emqx_durable_sessions: true enables durable sessions (use with CLEAN_SESSION=false and SESSION_EXPIRY_S in the scenario).
 #
 # This file replaces the image's etc/base.hocon, so it repeats the dashboard listener defined there.
 dashboard.listeners.http.bind = 18083
@@ -19,6 +22,10 @@ actions.kafka_producer.devices {
     # key_dispatch hashes the key to a partition, like Zilla (EMQX's default is random).
     message { key = "${topic}", value = "${payload}" }
     partition_strategy = key_dispatch
+    query_mode = {{ emqx_query_mode | default('async') }}
+{% if emqx_query_mode | default('async') == 'sync' %}
+    sync_query_timeout = {{ emqx_sync_query_timeout | default('5s') }}
+{% endif %}
   }
 }
 
@@ -26,3 +33,7 @@ rule_engine.rules.devices_to_kafka {
   sql = "SELECT * FROM \"device/#\""
   actions = ["kafka_producer:devices"]
 }
+{% if emqx_durable_sessions | default(false) | bool %}
+
+durable_sessions.enable = true
+{% endif %}

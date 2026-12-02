@@ -5,7 +5,7 @@ moved in the same seconds.
 Usage: probe-tails.py <run directory or results tgz> [--stage lat1|lat2] [--log probe-log.csv.gz] [--threshold-ms 100,1000]
 Reads probe-log.csv.gz (the per-publish log of bin/puback-probe.py, PROBE_LOG), events.txt (t0, t1), clock-offsets.txt (to bring the broker and Kafka host
 clocks onto the probe host's clock) and, when present, the 1 second recorders (recorder-broker.tgz: cpustat.tsv, threads.tsv, tmpfs/tmpfs-produce.tsv,
-tmpfs/budgets.tsv, fine/sockets.tsv, fine/sockq.tsv; recorder-kafka.tgz: kfine/kafka-sizes.tsv; recorder-client-N.tgz: metrics/series.txt; gc.log.gz).
+tmpfs/budgets.tsv, fine/sockets.tsv, fine/sockq.tsv; recorder-kafka.tgz: kfine/kafka-sizes.tsv, kjmx/jmx.csv (bin/kafka-jmx.py); recorder-client-N.tgz: metrics/series.txt; gc.log.gz).
 Prints, for the main probe window: per-second p50/p99/max of the first stage (lat1: PUBACK, or PUBREC for QoS 2) and of the second (lat2: PUBCOMP) as
 a summary and the worst seconds, the seconds above each threshold with their positions, bursts versus smear (consecutive slow seconds, and the share
 of the slow publishes that fall in the 10 worst seconds), the breakdown per connection and per phase (of the 1 s publish cycle and of the 5 s progress
@@ -15,6 +15,7 @@ per-publish log exists prints what it lacks and stops. It lists correlations onl
 import argparse
 import collections
 import gzip
+import importlib.util
 import io
 import json
 import math
@@ -308,6 +309,15 @@ def recorder_series(run, t0_ms, shifts):
         series['kafka bytes/s into mqtt-devices'] = dict(rate)
     else:
         missing.append('kafka per-second sizes (kfine/kafka-sizes.tsv)')
+    text = run.tar_member('recorder-kafka.tgz', 'kjmx/jmx.csv')
+    if text:
+        jmx = importlib.util.spec_from_file_location('kafka_jmx', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'kafka-jmx.py'))
+        kafka_jmx = importlib.util.module_from_spec(jmx)
+        jmx.loader.exec_module(kafka_jmx)
+        for name, points in kafka_jmx.series(kafka_jmx.parse_jmx_csv(text)).items():
+            series[name] = to_series(points, t0_ms, sk)
+    else:
+        missing.append('kafka produce stage metrics (kjmx/jmx.csv, KAFKA_JMX=1)')
     for k in (0, 1):
         text = run.tar_member(f'recorder-client-{k}.tgz', 'series.txt')
         if text:
@@ -357,7 +367,10 @@ def report(run, stage, thresholds, out=sys.stdout):
     inwin = [r for r in rows if t0 <= r['wall_ms'] <= t1]
     offs = run.clock_offsets()
     base = offs.get('client0', (0, 0))[1]
-    shifts = {k: v[1] - base for k, v in offs.items()}
+    base_rtt = offs.get('client0', (0, 0))[0]
+    # the offset is measured over ssh with an error of up to rtt/2: a difference inside that error is noise, not a clock shift (chrony keeps the hosts within
+    # microseconds of NTP time, see the last column of clock-offsets.txt), so only a difference larger than the combined error shifts a series
+    shifts = {k: (v[1] - base if abs(v[1] - base) > (v[0] + base_rtt) / 2 else 0) for k, v in offs.items()}
     if offs:
         w('clock offsets vs the control host (rtt ms, offset ms):', {k: v for k, v in offs.items()})
     else:

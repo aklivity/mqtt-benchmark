@@ -17,7 +17,7 @@ import jinja2
 import yaml
 
 adir = sys.argv[1]
-env = jinja2.Environment(undefined=jinja2.StrictUndefined, keep_trailing_newline=True)
+env = jinja2.Environment(undefined=jinja2.StrictUndefined, keep_trailing_newline=True, trim_blocks=True)
 env.filters['bool'] = lambda v: v if isinstance(v, bool) else str(v).lower() in ('true', 'yes', '1')
 v = yaml.safe_load(open(os.path.join(adir, 'group_vars', 'all.yaml')))
 args = sys.argv[2:]
@@ -70,9 +70,10 @@ ztask = lambda name: next(t for t in zilla_block if t.get('name') == name)
 
 # Kafka: the real start command, with a small heap and a local data directory
 v['kafka_heap'] = v.get('kafka_heap_local', '-Xms1g -Xmx1g')
+v['kafka_jmx'] = os.environ.get('DRYRUN_KAFKA_JMX') == '1' or v.get('kafka_jmx', False)
 sh(render(task(kafka, 'Start Kafka with an empty log directory')['ansible.builtin.shell']).replace('/data/kafka', '/data/kafka'))
 for _ in range(60):
-    if sh('docker exec kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list', check=False).returncode == 0:
+    if sh('docker exec -e JMX_PORT= -e KAFKA_JMX_OPTS= kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list', check=False).returncode == 0:
         break
     time.sleep(2)
 cmd = task(kafka, 'Enable share groups')['ansible.builtin.command']

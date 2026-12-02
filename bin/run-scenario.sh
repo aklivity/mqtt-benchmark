@@ -86,7 +86,7 @@ eval "$(on "$BROKER_PUB" cat /opt/mqtt-benchmark/broker.env)"   # BROKER=zilla|e
 # offsets [file]: the sum of the end offsets of KAFKA_TOPIC; with a file, also saves the topic:partition:offset lines
 offsets() {
   local raw
-  raw=$(on "$KAFKA_PUB" "docker exec kafka /opt/kafka/bin/kafka-get-offsets.sh --bootstrap-server localhost:9092 --topic $KAFKA_TOPIC")
+  raw=$(on "$KAFKA_PUB" "docker exec -e JMX_PORT= -e KAFKA_JMX_OPTS= kafka /opt/kafka/bin/kafka-get-offsets.sh --bootstrap-server localhost:9092 --topic $KAFKA_TOPIC")
   if [ -n "${1:-}" ]; then echo "$raw" > "$1"; fi
   echo "$raw" | awk -F: '{s+=$3} END {print s+0}'; }
 ev() { echo "$(date +%s%3N) $1" >> "$OUT/events.txt"; }
@@ -218,6 +218,10 @@ rec_start() {
     on "$BROKER_PUB" "mkdir -p $REC_DIR/fine; nohup python3 $REC_DIR/record-sockets.py $REC_DIR/fine --port $MQTT_PORT > /dev/null 2>&1 < /dev/null &" < /dev/null
     on "$KAFKA_PUB" "cat > $REC_DIR/record-kafka-sizes.py" < bin/record-kafka-sizes.py
     on "$KAFKA_PUB" "mkdir -p $REC_DIR/kfine; nohup python3 $REC_DIR/record-kafka-sizes.py $REC_DIR/kfine --data /data/kafka --topic $KAFKA_TOPIC > /dev/null 2>&1 < /dev/null &" < /dev/null
+    if [ "${KAFKA_JMX:-0}" = 1 ]; then   # needs the arm's kafka_jmx=true: the broker's Produce stage metrics every second
+      on "$KAFKA_PUB" "cat > $REC_DIR/record-kafka-jmx.sh" < bin/record-kafka-jmx.sh
+      on "$KAFKA_PUB" "mkdir -p $REC_DIR/kjmx; nohup bash $REC_DIR/record-kafka-jmx.sh $REC_DIR/kjmx 1000 > /dev/null 2>&1 < /dev/null &" < /dev/null
+    fi
   fi
   rec_clock
   local k   # every emqtt-bench metrics page of every client host, every CLIENT_SERIES_INTERVAL_S seconds, with the epoch ms of each read
@@ -282,7 +286,7 @@ rec_stop() {
   local h name i k
   on "$BROKER_PUB" "sudo touch $REC_DIR/broker/stop; sudo touch $REC_DIR/tmpfs/stop 2>/dev/null" < /dev/null || true
   on "$BROKER_PUB" "touch $REC_DIR/fine/stop 2>/dev/null; true" < /dev/null || true
-  on "$KAFKA_PUB" "sudo touch $REC_DIR/kafka/stop; touch $REC_DIR/offsets/stop; touch $REC_DIR/kfine/stop 2>/dev/null; true" < /dev/null || true
+  on "$KAFKA_PUB" "sudo touch $REC_DIR/kafka/stop; touch $REC_DIR/offsets/stop; touch $REC_DIR/kfine/stop 2>/dev/null; touch $REC_DIR/kjmx/stop 2>/dev/null; true" < /dev/null || true
   for k in "${!CLIENTS[@]}"; do
     ont "${CLIENTS[$k]}" "touch $REC_DIR/metrics/stop; sleep 6; tar czf - -C $REC_DIR metrics" < /dev/null > "$OUT/recorder-client-$k.tgz" || true
   done
@@ -292,7 +296,7 @@ rec_stop() {
     sleep 2
   done
   ont "$BROKER_PUB" "tar czf - -C $REC_DIR broker \$(test -d $REC_DIR/tmpfs && echo tmpfs) \$(test -d $REC_DIR/fine && echo fine)" < /dev/null > "$OUT/recorder-broker.tgz" || log "recorder: broker tarball failed"
-  ont "$KAFKA_PUB" "tar czf - -C $REC_DIR kafka offsets \$(test -d $REC_DIR/kfine && echo kfine)" < /dev/null > "$OUT/recorder-kafka.tgz" || log "recorder: kafka tarball failed"
+  ont "$KAFKA_PUB" "tar czf - -C $REC_DIR kafka offsets \$(test -d $REC_DIR/kfine && echo kfine) \$(test -d $REC_DIR/kjmx && echo kjmx)" < /dev/null > "$OUT/recorder-kafka.tgz" || log "recorder: kafka tarball failed"
 }
 # IDLE_GAP_S (pubsub only): after the measurement window the publishers stop (IDLE_MODE=pause freezes the bench-pub containers, their
 # connections stay open; IDLE_MODE=reconnect removes them, so every connection closes), nothing is sent for IDLE_GAP_S seconds, the probe

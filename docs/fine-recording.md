@@ -45,3 +45,17 @@ seconds against its overall mean) of the per-second share of slow publishes with
 correlations only and names no cause. A run without the new files prints what is missing; the runs of 1 and 2 December 2026 predate the log. Tests: `bin/test_probe_tails.py`,
 `bin/test_recorders.py`, `bin/test_puback_probe.py`, `bin/test_budgets.py` (synthetic data); the shell paths in `bin/run-scenario.sh` (probe log collection, `rec_clock`, the fine recorders, `gc.log.gz`) and the
 deploy variable `zilla_gc_log` are untested until a run.
+
+## Kafka broker Produce stage metrics (`KAFKA_JMX=1`)
+
+Splits a PUBACK into the Zilla leg and the Kafka leg. The arm sets `kafka_jmx: true` (the broker container then serves JMX on 127.0.0.1:9999, host-local, no
+authentication; every `docker exec kafka` in the harness clears `JMX_PORT`, so the tools still start) and the run sets `KAFKA_JMX=1` (with `FINE_REC=1`).
+`bin/record-kafka-jmx.sh` runs Kafka's JmxTool inside the broker container every second and writes `kjmx/jmx.csv` into `recorder-kafka.tgz`:
+Produce `RequestQueueTimeMs`, `LocalTimeMs`, `RemoteTimeMs`, `ResponseQueueTimeMs`, `ResponseSendTimeMs`, `TotalTimeMs`, the request rate,
+`NetworkProcessorAvgIdlePercent` and `RequestHandlerAvgIdlePercent`. `bin/kafka-jmx.py <run or tgz>` prints each series; `bin/probe-tails.py` adds them to
+its correlation table.
+
+What the figures are: Kafka keeps its request-time histograms in a reservoir that decays over about five minutes, so their p50/p99/max/mean show a slowly
+moving level, not the latency of the second; only the request count and the idle shares are exact per second. Use them to see which stage a rise in
+latency sits in (queue, append, replication, response), not to time individual seconds. Tested locally (the real JmxTool against a Kafka 4.1.1
+container, through the dry run); not yet run on AWS, where it costs one extra small JVM on the Kafka host.

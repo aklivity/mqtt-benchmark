@@ -7,8 +7,8 @@
 set -u
 OUT=${1:?usage: record-offsets.sh <outdir> [interval_s]}; INTERVAL=${2:-10}; MAIN=${KAFKA_TOPIC:-mqtt-devices}
 mkdir -p "$OUT"
-GET=(docker exec kafka /opt/kafka/bin/kafka-get-offsets.sh --bootstrap-server localhost:9092)
-TOPICS=$(docker exec kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list 2>/dev/null | grep '^mqtt-' | grep -vx "$MAIN" | tr '\n' ' ')
+GET=(docker exec -e JMX_PORT= -e KAFKA_JMX_OPTS= kafka /opt/kafka/bin/kafka-get-offsets.sh --bootstrap-server localhost:9092)
+TOPICS=$(docker exec -e JMX_PORT= -e KAFKA_JMX_OPTS= kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list 2>/dev/null | grep '^mqtt-' | grep -vx "$MAIN" | tr '\n' ' ')
 TOPICS="$MAIN $TOPICS"
 echo "topics: $TOPICS" > "$OUT/topics.txt"
 while [ ! -e "$OUT/stop" ]; do

@@ -1,0 +1,7 @@
+# EMQX 6.3.3 with a sync Kafka action: the PUBACK waits for Kafka's acknowledgement (closest to Zilla's PUBACK-after-Kafka-ack). The default 5 s
+# sync_query_timeout would turn a slow second into a failed publish at 100K, so it is raised to 30 s and the number of timeouts is read from the
+# action's failed counter (emqx_kafka_action in summary.json).
+broker: emqx
+emqx_query_mode: sync
+emqx_sync_query_timeout: 30s
+kafka_log_append_time: true

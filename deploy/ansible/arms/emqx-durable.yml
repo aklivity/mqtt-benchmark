@@ -1,0 +1,6 @@
+# EMQX 6.3.3, async Kafka action as the control plus durable sessions. Durable sessions only apply to persistent sessions: pair it with a scenario that
+# sets CLEAN_SESSION=false and SESSION_EXPIRY_S (see scenarios/basic-p2p-1k-short-durable.env).
+broker: emqx
+emqx_query_mode: async
+emqx_durable_sessions: true
+kafka_log_append_time: true

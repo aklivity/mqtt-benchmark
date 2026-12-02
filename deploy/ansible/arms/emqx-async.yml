@@ -1,0 +1,5 @@
+# EMQX 6.3.3 control arm: the README configuration (async Kafka action, memory buffer). Kafka stamps records with its append time (LogAppendTime).
+# Use as scenario@emqx-async in bin/table-driver.sh. Single node, same fleet and scenarios as the Zilla arms.
+broker: emqx
+emqx_query_mode: async
+kafka_log_append_time: true

@@ -60,11 +60,15 @@ zilla_jfr: true
 broker_restart: "no"
 
 kafka_heap: "-Xms8g -Xmx8g"
+# true: the Kafka JVM serves JMX on 127.0.0.1:9999 (no authentication, host-local) for bin/record-kafka-jmx.sh; every `docker exec kafka` clears JMX_PORT
+kafka_jmx: false
 mqtt_devices_partitions: 16
 mqtt_messages_partitions: 16
 mqtt_sessions_partitions: 1
 mqtt_retained_partitions: 1
 # mqtt-devices keeps 15 minutes: at 100K msg/s that bounds Kafka's and Zilla's cached copy to about 90 GB each
+# true: Kafka stamps every record of mqtt-devices with its own append time, the same for Zilla and EMQX (the common time-to-Kafka metric)
+kafka_log_append_time: false
 kafka_topics:
   - { name: mqtt-devices,  partitions: "{{ mqtt_devices_partitions }}",  config: ["cleanup.policy=delete", "retention.ms=900000"] }
   - { name: mqtt-messages, partitions: "{{ mqtt_messages_partitions }}", config: ["cleanup.policy=delete"] }

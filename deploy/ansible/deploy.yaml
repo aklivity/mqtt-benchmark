@@ -92,9 +92,12 @@
           -e KAFKA_NUM_NETWORK_THREADS=8 -e KAFKA_NUM_IO_THREADS=16 \
           -e KAFKA_AUTO_CREATE_TOPICS_ENABLE=false \
           -e KAFKA_HEAP_OPTS="{{ kafka_heap }}" \
+          {% if kafka_jmx | default(false) | bool %}
+          -e JMX_PORT=9999 -e KAFKA_JMX_OPTS="-Dcom.sun.management.jmxremote -Dcom.sun.management.jmxremote.authenticate=false -Dcom.sun.management.jmxremote.ssl=false -Djava.rmi.server.hostname=127.0.0.1 -Dcom.sun.management.jmxremote.rmi.port=9999" \
+          {% endif %}
           {{ kafka_image }}
     - name: Wait for the broker
-      ansible.builtin.shell: docker exec kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list
+      ansible.builtin.shell: docker exec -e JMX_PORT= -e KAFKA_JMX_OPTS= kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list
       register: kafka_ready
       until: kafka_ready.rc == 0
       retries: 30
@@ -102,14 +105,14 @@
       changed_when: false
     - name: Enable share groups
       ansible.builtin.command: >
-        docker exec kafka /opt/kafka/bin/kafka-features.sh --bootstrap-server localhost:9092
+        docker exec -e JMX_PORT= -e KAFKA_JMX_OPTS= kafka /opt/kafka/bin/kafka-features.sh --bootstrap-server localhost:9092
         upgrade --feature share.version=1
       changed_when: false
     - name: Create topics
       ansible.builtin.command: >
-        docker exec kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --create --if-not-exists
+        docker exec -e JMX_PORT= -e KAFKA_JMX_OPTS= kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --create --if-not-exists
         --topic {{ item.name }} --partitions {{ item.partitions }} --replication-factor {{ kafka_replication }}
-        --config {{ item.config | join(' --config ') }}
+        --config {{ item.config | join(' --config ') }}{% if item.name == 'mqtt-devices' and kafka_log_append_time | default(false) | bool %} --config message.timestamp.type=LogAppendTime{% endif %}
       loop: "{{ kafka_topics }}"
 
 - name: Broker (Zilla or EMQX, set by `broker` in group_vars/all.yaml or -e broker=emqx)
