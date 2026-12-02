@@ -228,6 +228,16 @@ if os.path.exists(broker_log_path):
         'cache_bootstrap': ('bootstrap:' in open(yaml_path).read()) if os.path.exists(yaml_path) else None,
     }
 
+# which arm ran and the properties of the live Zilla process (from the run's versions.txt: the java command line, -P options after the main class)
+versions_path = os.path.join(run_dir, 'versions.txt')
+if os.path.exists(versions_path):
+    cmdline = next((l.split('=', 1)[1] for l in open(versions_path).read().splitlines() if l.startswith('broker_cmdline=')), '')
+    props = dict(m.groups() for m in re.finditer(r'-P(\S+?)=(\S*)', cmdline))
+    summary['arm'] = values.get('arm') or None
+    summary['broker_properties'] = props
+    # effective value of the wakeup property: the one on the live command line; absent means the tip's default (false on 26242e21bd)
+    summary['worker_wakeup'] = props.get('zilla.engine.worker.wakeup', 'not set (default)')
+
 idle_path = os.path.join(run_dir, 'idle.json')
 if values['mode'] != 'conn' and os.path.exists(idle_path):
     # the pause/probe/resume phase (IDLE_GAP_S): what the probe sent against the Kafka records it added while no load ran, and the

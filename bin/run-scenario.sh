@@ -41,6 +41,7 @@
 # END_PROBE_CONNECTIONS=<n> adds an end-of-run stall probe (END_PROBE_S, END_PROBE_GAP_S, END_PROBE_ACK_TIMEOUT_S; see end_probe_phase).
 # IDLE_GAP_S=<seconds> adds a pause, probe and resume phase after the window (IDLE_MODE=pause|reconnect, IDLE_PROBE_S, RESUME_WARMUP_S,
 # RESUME_S; see idle_phase below).
+# ARM_NAME (set by bin/table-driver.sh for scenario@arm) is recorded as `arm` in summary.json with the -P properties of the live Zilla process.
 # SESSION_EXPIRY_S=<seconds> (MQTT 5 with CLEAN_SESSION=false) passes emqtt-bench -x, so every client's session persists.
 # WAIT_BEFORE_PUBLISHING=true (default) makes each emqtt-bench instance publish only once all its connections are up;
 # false lets each publisher start as soon as it is connected.
@@ -366,6 +367,7 @@ cp "$SCENARIO" "$OUT/scenario.env"
   echo "broker=$BROKER"
   echo "broker_image=$(on "$BROKER_PUB" "docker inspect $BROKER --format '{{.Config.Image}} {{.Image}}'")"
   echo "broker_args=$(on "$BROKER_PUB" "docker inspect $BROKER --format '{{.Args}}'")"
+  echo "broker_cmdline=$(on "$BROKER_PUB" 'sudo cat /proc/$(pgrep -x java | head -1)/cmdline 2>/dev/null | tr "\0" " "')"   # the live process: the -P properties as Zilla was started with
   echo "kafka_image=$(on "$KAFKA_PUB" "docker inspect kafka --format '{{.Config.Image}} {{.Image}}'")"
   echo "bench_image=$BENCH_IMAGE"
   echo "broker_host=$(on "$BROKER_PUB" 'echo $(nproc) vCPU, $(free -g | awk "/Mem:/ {print \$2}") GiB, $(uname -r)')"
@@ -465,7 +467,7 @@ cat > "$OUT/run-values.json" <<JSON
 {"run_id": "$RUN_ID", "mode": "$MODE", "window_s": $((T1 - T0)), "k0": $K0, "k1": $K1,
  "broker": "$BROKER", "connected": $CONNECTED, "subscribed": $SUBSCRIBED, "broker_cpu": "$BCPU", "broker_mem": "$BMEM",
  "kafka_cpu": "$KCPU", "broker_tcp_connections": "$BCONN", "broker_state": "$BSTATE", "broker_restarts": $BRESTARTS,
- "broker_errors": $BERR, "aborted_by_tmpfs_guard": $ABORTED,
+ "broker_errors": $BERR, "aborted_by_tmpfs_guard": $ABORTED, "arm": "${ARM_NAME:-}",
  "connect_s": $CONNECT_S}
 JSON
 python3 bin/summarize.py "$OUT" "$SCENARIO" | tee "$OUT/summary.json"

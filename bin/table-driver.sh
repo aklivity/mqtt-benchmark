@@ -51,11 +51,13 @@ windowprobes() {  # windowprobes <run> <profile:0|1> <duration_s>: thread dumps 
   for k in ramp window; do ssh "${SSHO[@]}" ubuntu@$BROKER "gzip -c /tmp/dumps-$k.txt" > "/tmp/dumps-$k-$1.txt.gz" 2>/dev/null || true; done
 }
 
-for s in "$@"; do
-  RUN="$s-$(date -u +%Y%m%dT%H%M%SZ)"; rm -f /tmp/health.stop
+for entry in "$@"; do
+  # <scenario> or <scenario>@<arm>: an arm names deploy/ansible/arms/<arm>.yml and overrides the scenario's ARM_FILE; the run id carries the arm
+  s=${entry%%@*}; ARM_NAME=""; [ "$entry" != "$s" ] && ARM_NAME=${entry#*@}
+  RUN="$s${ARM_NAME:+-$ARM_NAME}-$(date -u +%Y%m%dT%H%M%SZ)"; rm -f /tmp/health.stop
   st "deploy for $s ($RUN)"
   # a scenario file may name its own deploy settings (ARM_FILE=deploy/ansible/arms/<name>.yml, relative to the source directory); it replaces DEPLOY_ARGS
-  ARM=$( (source "scenarios/$s.env" >/dev/null 2>&1; echo "${ARM_FILE:-}") )
+  ARM=$( (source "scenarios/$s.env" >/dev/null 2>&1; echo "${ARM_FILE:-}") ); [ -n "$ARM_NAME" ] && ARM="deploy/ansible/arms/$ARM_NAME.yml"
   DEPLOY_ARGS_RUN=${ARM:+-e @$SRC_DIR/$ARM}; DEPLOY_ARGS_RUN=${DEPLOY_ARGS_RUN:-$DEPLOY_ARGS}
   (cd deploy/ansible && ansible-playbook deploy.yaml -i ../inventory-private.ini --private-key "$KEY" $DEPLOY_ARGS_RUN) > "/tmp/deploy-$RUN.log" 2>&1 || st "DEPLOY FAILED for $s"
   mkdir -p "results/$RUN"
@@ -65,7 +67,7 @@ for s in "$@"; do
   DUR=$( (source "scenarios/$s.env" >/dev/null 2>&1; echo "${DURATION_S:-1800}") )
   windowprobes "$RUN" "$PROF" "$DUR" & WP=$!
   st "run $s"
-  INVENTORY=$INV SSH_KEY=$KEY RUN_ID=$RUN DIAG=1 bin/run-scenario.sh "scenarios/$s.env" > "/tmp/run-$RUN.log" 2>&1; rc=$?
+  INVENTORY=$INV SSH_KEY=$KEY RUN_ID=$RUN ARM_NAME="${ARM_NAME:-$(basename "${ARM:-none}" .yml)}" DIAG=1 bin/run-scenario.sh "scenarios/$s.env" > "/tmp/run-$RUN.log" 2>&1; rc=$?
   touch /tmp/health.stop; wait $HP $WP 2>/dev/null
   mkdir -p "results/$RUN"
   cp "/tmp/health-$RUN.log" "/tmp/profile-$RUN.txt" "/tmp/deploy-$RUN.log" "/tmp/run-$RUN.log" "results/$RUN/" 2>/dev/null

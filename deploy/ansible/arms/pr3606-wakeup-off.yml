@@ -1,0 +1,11 @@
+# Wakeup A/B on the rebased PR #3606 tip (image zilla-bisect:pr3606-26242e2 from 26242e21bdaf1195b04541474b0c2ba233eb7f78): the two arm files are identical except for
+# -Pzilla.engine.worker.wakeup (the #3616 property, default false on this tip, read by EngineConfiguration.workerWakeup() in EngineWorker). Both pass the property
+# explicitly so the live command line records its value; both enable the GC and safepoint log (zilla_gc_log). Bootstrap block OFF (publish scenarios); the subscribe
+# scenarios use the -bootstrap variants of these arms. Use as scenario@pr3606-wakeup-off / scenario@pr3606-wakeup-on in bin/table-driver.sh.
+zilla_image: zilla-bisect:pr3606-26242e2
+zilla_image_loaded: true
+zilla_pin_cache_directory: false
+zilla_produce_tmpfs_gib: 16
+zilla_start_args: -Pzilla.engine.worker.wakeup=false -Pzilla.binding.mqtt.session.state.store.enabled=true -Pzilla.binding.kafka.cache.produce.segment.bytes=8388608
+zilla_crash_dir: /var/log/zilla-crash
+zilla_gc_log: true

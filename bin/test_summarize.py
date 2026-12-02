@@ -87,5 +87,23 @@ class SummarizeTest(unittest.TestCase):
                 self.assertEqual(end['broker_log_error_event_lines'], 1)
 
 
+    def test_arm_and_live_properties_are_reported(self):
+        with tempfile.TemporaryDirectory() as d:
+            build_run(d)
+            v = json.load(open(os.path.join(d, 'run-values.json')))
+            v['arm'] = 'pr3606-wakeup-on'
+            json.dump(v, open(os.path.join(d, 'run-values.json'), 'w'))
+            with open(os.path.join(d, 'versions.txt'), 'w') as f:
+                f.write('broker=zilla\nbroker_cmdline=/opt/java/bin/java -m x/y.ZillaMain start -e -v '
+                        '-Pzilla.engine.worker.wakeup=true -Pzilla.binding.kafka.cache.produce.segment.bytes=8388608 \n')
+            scenario = os.path.join(d, 's.env')
+            open(scenario, 'w').write('NAME=s\nPUBLISHERS=100000\nSUBSCRIBERS=0\nQOS=1\nPAYLOAD_BYTES=1024\nKAFKA_TOPIC=mqtt-devices\n')
+            out = json.loads(subprocess.run([sys.executable, '-I', os.path.join(HERE, 'summarize.py'), d, scenario], check=True,
+                                            capture_output=True, text=True).stdout)
+            self.assertEqual(out['arm'], 'pr3606-wakeup-on')
+            self.assertEqual(out['worker_wakeup'], 'true')
+            self.assertEqual(out['broker_properties']['zilla.binding.kafka.cache.produce.segment.bytes'], '8388608')
+
+
 if __name__ == '__main__':
     unittest.main()
