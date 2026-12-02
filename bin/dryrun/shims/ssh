@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# Dry run shim: "ssh [options] user@host command" runs the command on this machine.
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -i|-o|-p|-l) shift 2;;
+    -*) shift;;
+    *@*|127.0.0.1|localhost) shift; break;;
+    *) break;;
+  esac
+done
+if [ $# -eq 0 ]; then exec bash; fi
+exec bash -c "$*"

@@ -30,7 +30,7 @@ health() {  # health <run>: every 60 s docker state, memory and OOM kills of eve
 }
 
 take_dumps() {  # take_dumps <count> <name>: <count> thread dumps of the broker JVM, one a second, with timestamps, to /tmp/dumps-<name>.txt there
-  ssh "${SSHO[@]}" ubuntu@$BROKER 'PID=$(pgrep -x java | head -1); N0=$(docker logs zilla 2>&1 | wc -l); for i in $(seq 1 '"$1"'); do sudo kill -QUIT $PID; sleep 1; done; sleep 1; docker logs --timestamps zilla 2>&1 | tail -n +$((N0+1)) > /tmp/dumps-'"$2"'.txt' >/dev/null 2>&1 || true
+  ssh "${SSHO[@]}" ubuntu@$BROKER 'PID=$(for p in $(pgrep -x java); do grep -qa ZillaMain /proc/$p/cmdline 2>/dev/null && { echo $p; break; }; done); N0=$(docker logs zilla 2>&1 | wc -l); for i in $(seq 1 '"$1"'); do sudo kill -QUIT $PID; sleep 1; done; sleep 1; docker logs --timestamps zilla 2>&1 | tail -n +$((N0+1)) > /tmp/dumps-'"$2"'.txt' >/dev/null 2>&1 || true
 }
 
 windowprobes() {  # windowprobes <run> <profile:0|1> <duration_s>: thread dumps at fixed offsets taken from the run's own events.txt

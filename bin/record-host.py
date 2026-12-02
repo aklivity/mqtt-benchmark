@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Host recorder: runs on the broker and Kafka hosts for the whole of a run and writes plain files to <outdir>.
 
-Usage: record-host.py <outdir> [--interval 1] [--process java] [--threads]   (run as root: /proc/<pid>/io and wchan need it)
+Usage: record-host.py <outdir> [--interval 1] [--process java] [--match text] [--threads]   (run as root: /proc/<pid>/io and wchan need it)
 Stops when <outdir>/stop exists (or on SIGTERM), then writes <outdir>/done.
 
 Written once, at the start (system.txt):
@@ -40,6 +40,7 @@ parser = argparse.ArgumentParser()
 parser.add_argument('outdir')
 parser.add_argument('--interval', type=float, default=1.0)
 parser.add_argument('--process', default='java')
+parser.add_argument('--match', default='', help='only a --process whose command line contains this text (ZillaMain, so a Kafka JVM on the same host is not taken)')
 parser.add_argument('--threads', action='store_true')
 args = parser.parse_args()
 os.makedirs(args.outdir, exist_ok=True)
@@ -70,8 +71,14 @@ def system():
 
 
 def find_pid():
-    pid = sh(f'pgrep -x {args.process} | head -1').strip()
-    return int(pid) if pid else None
+    pids = sh(f'pgrep -x {args.process}').split()
+    for pid in pids:
+        try:
+            if not args.match or args.match.encode() in open(f'/proc/{pid}/cmdline', 'rb').read():
+                return int(pid)
+        except OSError:
+            continue
+    return None
 
 
 def whole_disk(name):

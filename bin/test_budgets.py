@@ -52,5 +52,12 @@ class BudgetsTest(unittest.TestCase):
             self.assertIsNone(sampler.read_entry(path, 0, 6))                     # another id at that offset: not the tracked budget
 
 
+    def test_capacity_is_detected_from_the_first_sample(self):
+        summary = load('budgets-summary')
+        rows = [(1, 'budgets0', 1, 7, 402653184, 0), (1, 'budgets1', 1, 8, 402653184, 0), (1, 'budgets0', 2, 9, 32768, 0), (2, 'budgets0', 1, 7, 300, 1)]
+        self.assertEqual(summary.detect_capacity(rows, 2), 402653184 * 2)
+        self.assertIsNone(summary.detect_capacity([(1, 'budgets0', 2, 9, 32768, 0)], 2))
+
+
 if __name__ == '__main__':
     unittest.main()

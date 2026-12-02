@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Dry run shim: copies a local file; a remote side ("user@host:path") is this machine.
+args=(); while [ $# -gt 0 ]; do case "$1" in -i|-o|-P) shift 2;; -*) shift;; *) args+=("${1#*:}"); shift;; esac; done
+[ "${#args[@]}" -ge 2 ] && cp "${args[@]:0:1}" "${args[1]}"

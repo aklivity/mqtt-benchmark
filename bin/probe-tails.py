@@ -399,6 +399,9 @@ def report(run, stage, thresholds, out=sys.stdout):
         series, missing = recorder_series(run, t0, shifts)
         series['probe publishes sent/s'] = {s: float(len(v)) for s, v in by.items()}
         w(f'correlation of the per-second share of publishes above {thresholds[0]:g} ms with the recorder series (r over {len(slowness)} s; value in the 10 slowest seconds vs the mean):')
+        if len(set(slowness.values())) == 1:
+            w(f'  the per-second share of slow publishes is the same in every second ({next(iter(slowness.values())):.2f}): nothing to correlate')
+            series = {}
         for n, r, tops, mean, k in correlate(slowness, series):
             w(f'  {n}: ' + (f'no correlation computed (constant series or fewer than 3 shared seconds, n {k})' if r is None else f'r {r:+.2f}, slowest-10 mean {tops:.1f}, overall mean {mean:.1f} (n {k})'))
         if missing:

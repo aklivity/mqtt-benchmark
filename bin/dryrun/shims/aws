@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Dry run shim: "aws s3 cp <src> <dst>" with s3://bucket/key mapped to $DRYRUN_S3/key; everything else fails like a missing service.
+S3=${DRYRUN_S3:-/tmp/dryrun-s3}; mkdir -p "$S3"
+if [ "$1" = s3 ] && [ "$2" = cp ]; then
+  src=$3; dst=$4
+  m() { case "$1" in s3://*) echo "$S3/${1#s3://*/}";; *) echo "$1";; esac; }
+  s=$(m "$src"); d=$(m "$dst"); mkdir -p "$(dirname "$d")" 2>/dev/null
+  if [ "$src" = - ]; then cat > "$d"; elif [ "$dst" = - ]; then cat "$s"; else cp "$s" "$d"; fi
+  exit $?
+fi
+exit 254

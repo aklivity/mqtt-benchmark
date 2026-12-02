@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Dry run shim for the ansible-playbook call of bin/table-driver.sh: runs the local deploy with the same -e arguments.
+extra=(); while [ $# -gt 0 ]; do case "$1" in -e) extra+=(-e "$2"); shift 2;; -i|--private-key) shift 2;; *) shift;; esac; done
+exec python3 "$DRYRUN_DIR/local-deploy.py" "$DRYRUN_SRC/deploy/ansible" "${extra[@]}" -e zilla_engine_tmpfs_gib=${DRYRUN_ENGINE_GIB:-6} -e zilla_produce_tmpfs_gib=${DRYRUN_PRODUCE_GIB:-2} -e zilla_crash_dir=/tmp/dryrun-crash "${DRYRUN_EXTRA[@]}"

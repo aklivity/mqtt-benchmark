@@ -132,7 +132,7 @@ except Exception:
 COMMON="-h $BROKER_IP -p $MQTT_PORT -V $MQTT_VERSION -k $KEEPALIVE_S -C $CLEAN_SESSION${SESSION_EXPIRY_S:+ -x $SESSION_EXPIRY_S}"
 bench() {  # bench <host index> <name> <api port> <args...>
   local k=$1 name=$2 port=$3; shift 3
-  on "${CLIENTS[$k]}" "docker run -d --name $name --network host --ulimit nofile=1048576:1048576 $BENCH_IMAGE $* \
+  on "${CLIENTS[$k]}" "docker run -d --name $name --network host --ulimit nofile=${BENCH_NOFILE:-1048576}:${BENCH_NOFILE:-1048576} $BENCH_IMAGE $* \
     $COMMON --prometheus --restapi $port" >/dev/null; }
 
 start_publishers() {   # the same client ids every time: the prefix and the sequence start of a host do not change
@@ -152,7 +152,7 @@ diag() { [ "$DIAG" = 1 ] || return 0; "$@" || log "diagnostic failed: $*"; }
 has_jcmd() { [ "$BROKER" = zilla ] && on "$BROKER_PUB" "docker exec zilla sh -c 'command -v jcmd'" >/dev/null 2>&1; }
 jcmd_zilla() { on "$BROKER_PUB" "docker exec -e JAVA_TOOL_OPTIONS= zilla jcmd 1 $*"; }
 diag_threads() {
-  on "$BROKER_PUB" 'pid=$(pgrep -x java | head -1); [ -n "$pid" ] || pid=$(docker inspect --format "{{.State.Pid}}" '"$BROKER"')
+  on "$BROKER_PUB" 'pid=$(for p in $(pgrep -x java); do grep -qa ZillaMain /proc/$p/cmdline 2>/dev/null && { echo $p; break; }; done); [ -n "$pid" ] || pid=$(docker inspect --format "{{.State.Pid}}" '"$BROKER"')
     top -H -b -n 3 -d 5 -p "$pid"' > "$DIAG_DIR/broker-threads.txt"; }
 diag_histogram() {  # diag_histogram <label>
   if has_jcmd; then jcmd_zilla 'GC.class_histogram | head -n 40' > "$DIAG_DIR/class-histogram-$1.txt"
@@ -180,13 +180,13 @@ rec_tmpfs() {   # a guard on each tmpfs the Zilla container has (engine and prod
     # the container's tmpfs is reached through the process root of the Zilla JVM; the engine tmpfs only has absolute limits
     if [ "$name" = produce ]; then gib="--warn-gib ${PRODUCE_WARN_GIB:-10} --abort-gib ${PRODUCE_ABORT_GIB:-12}"
     else gib="--warn-gib 20 --abort-gib 23 --floor-rise-mib 100000000"; fi
-    on "$BROKER_PUB" "pid=\$(pgrep -x java | head -1); if [ -n \"\$pid\" ] && sudo test -d /proc/\$pid/root$path; then
+    on "$BROKER_PUB" "pid=\$(for p in \$(pgrep -x java); do grep -qa ZillaMain /proc/\$p/cmdline 2>/dev/null && { echo \$p; break; }; done); if [ -n \"\$pid\" ] && sudo test -d /proc/\$pid/root$path; then
       sudo nohup python3 $REC_DIR/tmpfs-guard.py /proc/\$pid/root$path $REC_DIR/tmpfs --name $name $gib > /dev/null 2>&1 < /dev/null &
       fi" < /dev/null
   done
   # the engine's per-worker budgets files (the produce budget among them), every BUDGETS_INTERVAL_S seconds; read from outside the container
   on "$BROKER_PUB" "cat > $REC_DIR/budgets-sampler.py" < bin/budgets-sampler.py
-  on "$BROKER_PUB" "pid=\$(pgrep -x java | head -1); if [ -n \"\$pid\" ] && sudo test -d /proc/\$pid/root/dev/shm/zilla-engine; then
+  on "$BROKER_PUB" "pid=\$(for p in \$(pgrep -x java); do grep -qa ZillaMain /proc/\$p/cmdline 2>/dev/null && { echo \$p; break; }; done); if [ -n \"\$pid\" ] && sudo test -d /proc/\$pid/root/dev/shm/zilla-engine; then
     sudo nohup python3 $REC_DIR/budgets-sampler.py /proc/\$pid/root/dev/shm/zilla-engine $REC_DIR/tmpfs --interval ${BUDGETS_INTERVAL_S:-$([ "$FINE_REC" = 1 ] && echo 1 || echo 15)} --full-every 15 > /dev/null 2>&1 < /dev/null &
     fi" < /dev/null
 }
@@ -209,7 +209,7 @@ rec_start() {
     on "$h" "mkdir -p $REC_DIR && cat > $REC_DIR/record-host.py" < bin/record-host.py
   done
   on "$KAFKA_PUB" "cat > $REC_DIR/record-offsets.sh" < bin/record-offsets.sh
-  on "$BROKER_PUB" "sudo nohup python3 $REC_DIR/record-host.py $REC_DIR/broker --interval 1 --threads > /dev/null 2>&1 < /dev/null &" < /dev/null
+  on "$BROKER_PUB" "sudo nohup python3 $REC_DIR/record-host.py $REC_DIR/broker --interval 1 --threads --match ZillaMain > /dev/null 2>&1 < /dev/null &" < /dev/null
   on "$KAFKA_PUB" "sudo nohup python3 $REC_DIR/record-host.py $REC_DIR/kafka --interval 5 > /dev/null 2>&1 < /dev/null &" < /dev/null
   rec_tmpfs
   on "$KAFKA_PUB" "KAFKA_TOPIC=$KAFKA_TOPIC nohup bash $REC_DIR/record-offsets.sh $REC_DIR/offsets $OFFSET_INTERVAL_S > /dev/null 2>&1 < /dev/null &" < /dev/null
@@ -367,7 +367,7 @@ cp "$SCENARIO" "$OUT/scenario.env"
   echo "broker=$BROKER"
   echo "broker_image=$(on "$BROKER_PUB" "docker inspect $BROKER --format '{{.Config.Image}} {{.Image}}'")"
   echo "broker_args=$(on "$BROKER_PUB" "docker inspect $BROKER --format '{{.Args}}'")"
-  echo "broker_cmdline=$(on "$BROKER_PUB" 'sudo cat /proc/$(pgrep -x java | head -1)/cmdline 2>/dev/null | tr "\0" " "')"   # the live process: the -P properties as Zilla was started with
+  echo "broker_cmdline=$(on "$BROKER_PUB" 'sudo cat /proc/$(for p in $(pgrep -x java); do grep -qa ZillaMain /proc/$p/cmdline 2>/dev/null && { echo $p; break; }; done)/cmdline 2>/dev/null | tr "\0" " "')"   # the live process: the -P properties as Zilla was started with
   echo "kafka_image=$(on "$KAFKA_PUB" "docker inspect kafka --format '{{.Config.Image}} {{.Image}}'")"
   echo "bench_image=$BENCH_IMAGE"
   echo "broker_host=$(on "$BROKER_PUB" 'echo $(nproc) vCPU, $(free -g | awk "/Mem:/ {print \$2}") GiB, $(uname -r)')"
