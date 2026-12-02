@@ -215,9 +215,9 @@ rec_start() {
   on "$KAFKA_PUB" "KAFKA_TOPIC=$KAFKA_TOPIC nohup bash $REC_DIR/record-offsets.sh $REC_DIR/offsets $OFFSET_INTERVAL_S > /dev/null 2>&1 < /dev/null &" < /dev/null
   if [ "$FINE_REC" = 1 ]; then
     on "$BROKER_PUB" "cat > $REC_DIR/record-sockets.py" < bin/record-sockets.py
-    on "$BROKER_PUB" "mkdir -p $REC_DIR/fine && nohup python3 $REC_DIR/record-sockets.py $REC_DIR/fine --port $MQTT_PORT > /dev/null 2>&1 < /dev/null &" < /dev/null
+    on "$BROKER_PUB" "mkdir -p $REC_DIR/fine; nohup python3 $REC_DIR/record-sockets.py $REC_DIR/fine --port $MQTT_PORT > /dev/null 2>&1 < /dev/null &" < /dev/null
     on "$KAFKA_PUB" "cat > $REC_DIR/record-kafka-sizes.py" < bin/record-kafka-sizes.py
-    on "$KAFKA_PUB" "mkdir -p $REC_DIR/kfine && nohup python3 $REC_DIR/record-kafka-sizes.py $REC_DIR/kfine --data /data/kafka --topic $KAFKA_TOPIC > /dev/null 2>&1 < /dev/null &" < /dev/null
+    on "$KAFKA_PUB" "mkdir -p $REC_DIR/kfine; nohup python3 $REC_DIR/record-kafka-sizes.py $REC_DIR/kfine --data /data/kafka --topic $KAFKA_TOPIC > /dev/null 2>&1 < /dev/null &" < /dev/null
   fi
   rec_clock
   local k   # every emqtt-bench metrics page of every client host, every CLIENT_SERIES_INTERVAL_S seconds, with the epoch ms of each read
