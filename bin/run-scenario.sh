@@ -38,6 +38,7 @@
 #                             partition of every mqtt-* topic every OFFSET_INTERVAL_S (10) seconds
 #   locations.txt, ebs-*.json where the Zilla cache and the Kafka log live, and the volume type, IOPS and throughput
 #   puback-probe.json, puback-probe-progress.txt   the probe summary (waited for up to 60 s) and its counters every 5 s
+# END_PROBE_CONNECTIONS=<n> adds an end-of-run stall probe (END_PROBE_S, END_PROBE_GAP_S, END_PROBE_ACK_TIMEOUT_S; see end_probe_phase).
 # IDLE_GAP_S=<seconds> adds a pause, probe and resume phase after the window (IDLE_MODE=pause|reconnect, IDLE_PROBE_S, RESUME_WARMUP_S,
 # RESUME_S; see idle_phase below).
 # SESSION_EXPIRY_S=<seconds> (MQTT 5 with CLEAN_SESSION=false) passes emqtt-bench -x, so every client's session persists.
@@ -312,6 +313,23 @@ json.dump({'mode': mode, 'gap_s': int(gap), 'probe': probe, 'kafka_end_offsets_b
 PY
 }
 
+# END_PROBE_CONNECTIONS (pubsub only): at the very end, after the window (and after the idle phase, if any), the publishers are stopped
+# (bench-pub removed), nothing is sent for END_PROBE_GAP_S seconds, then the probe publishes on END_PROBE_CONNECTIONS fresh connections
+# for END_PROBE_S seconds with PROBE_ACK_TIMEOUT_S=END_PROBE_ACK_TIMEOUT_S (10): a stalled produce path shows as unacknowledged publishes.
+# Writes puback-probe-end.json; bin/summarize.py reports it with the count of exception and error lines in the broker log.
+end_probe_phase() {
+  local k
+  log "end probe: stopping the publishers, ${END_PROBE_GAP_S:-10}s idle, then ${END_PROBE_CONNECTIONS} probe connections for ${END_PROBE_S:-5}s"
+  ev end_probe_load_stopped
+  for k in "${!CLIENTS[@]}"; do on "${CLIENTS[$k]}" "docker rm -f bench-pub >/dev/null 2>&1 || true"; done
+  sleep "${END_PROBE_GAP_S:-10}"
+  ev end_probe_start
+  ont "${CLIENTS[0]}" "PROBE_ACK_TIMEOUT_S=${END_PROBE_ACK_TIMEOUT_S:-10} python3 /opt/mqtt-benchmark/puback-probe.py $BROKER_IP $MQTT_PORT $END_PROBE_CONNECTIONS ${END_PROBE_S:-5} $RUN_ID-end $PAYLOAD_BYTES $QOS \
+    > /tmp/probe-end-$RUN_ID.json 2>/tmp/probe-end-$RUN_ID.err < /dev/null" || log "end probe did not finish"
+  ev end_probe_done
+  ont "${CLIENTS[0]}" "cat /tmp/probe-end-$RUN_ID.json" > "$OUT/puback-probe-end.json" 2>/dev/null || true
+}
+
 log "run $RUN_ID ($MODE) on $N client hosts"
 ev run_start
 cp "$SCENARIO" "$OUT/scenario.env"
@@ -391,6 +409,7 @@ if [ "$MODE" = pubsub ] && [ "$PROBE_CONNECTIONS" -gt 0 ]; then
   ev probe_done
 fi
 if [ "$MODE" = pubsub ] && [ -n "${IDLE_GAP_S:-}" ] && [ "$ABORTED" != 1 ]; then idle_phase; fi
+if [ "$MODE" = pubsub ] && [ -n "${END_PROBE_CONNECTIONS:-}" ] && [ "$ABORTED" != 1 ]; then end_probe_phase; fi
 rec rec_stop; rec rec_cloudwatch
 
 W="$((T1 - T0))s"

@@ -65,5 +65,27 @@ class SummarizeTest(unittest.TestCase):
             self.assertIsNotNone(idle['resumed_kafka_msg_rate'])
 
 
+    def test_end_probe_passes_only_when_every_publish_is_acked(self):
+        for acked, expect in ((50, True), (47, False)):
+            with tempfile.TemporaryDirectory() as d:
+                build_run(d)
+                json.dump({'qos': 1, 'connections': 10, 'sent': 50, 'acked': acked, 'timed_out': 50 - acked, 'connect_failed': 0,
+                           'disconnected': 0, 'ack_timeout_s': 10.0, 'first_ack_ms': 12.5, 'p50_ms': 2.0, 'p99_ms': 9.0, 'max_ms': 12.0},
+                          open(os.path.join(d, 'puback-probe-end.json'), 'w'))
+                v = json.load(open(os.path.join(d, 'run-values.json')))
+                open(os.path.join(d, f"{v['broker']}.log"), 'w').write(
+                    '2026 x BINDING_KAFKA_PRODUCE_ERROR Produce error (56)\n2026 org.agrona.concurrent.AgentTerminationException: boom\n'
+                    '2026 java.lang.IndexOutOfBoundsException\n')
+                scenario = os.path.join(d, 's.env')
+                open(scenario, 'w').write('NAME=s\nPUBLISHERS=100000\nSUBSCRIBERS=0\nQOS=1\nPAYLOAD_BYTES=1024\nKAFKA_TOPIC=mqtt-devices\n')
+                out = subprocess.run([sys.executable, '-I', os.path.join(HERE, 'summarize.py'), d, scenario], check=True, capture_output=True,
+                                     text=True)
+                end = json.loads(out.stdout)['end_probe']
+                self.assertEqual(end['passed'], expect)
+                self.assertEqual(end['worker_deaths'], 1)
+                self.assertEqual(end['broker_log_exception_lines'], 2)
+                self.assertEqual(end['broker_log_error_event_lines'], 1)
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -235,6 +235,28 @@ if values['mode'] != 'conn' and os.path.exists(idle_path):
         'resumed_kafka_msg_rate': round(resumed_slope, 1) if resumed_slope is not None else None,
     }
 
+end_path = os.path.join(run_dir, 'puback-probe-end.json')
+if values['mode'] != 'conn' and os.path.exists(end_path):
+    # the end-of-run stall probe: fresh connections after the load stopped, every publish acknowledged within the ack timeout
+    try:
+        end_probe = json.load(open(end_path))
+    except Exception:
+        end_probe = {}
+    log_path = os.path.join(run_dir, f"{values['broker']}.log")
+    lines = open(log_path, errors='replace').read().splitlines() if os.path.exists(log_path) else []
+    summary['end_probe'] = {
+        'qos': end_probe.get('qos'), 'connections': end_probe.get('connections'), 'sent': end_probe.get('sent'),
+        'acked': end_probe.get('acked'), 'timed_out': end_probe.get('timed_out'), 'connect_failed': end_probe.get('connect_failed'),
+        'disconnected': end_probe.get('disconnected'), 'ack_timeout_s': end_probe.get('ack_timeout_s'),
+        'first_ack_ms': end_probe.get('first_ack_ms'), 'p50_ms': end_probe.get('p50_ms'), 'p99_ms': end_probe.get('p99_ms'),
+        'max_ms': end_probe.get('max_ms'),
+        'passed': bool(end_probe) and end_probe.get('sent', 0) > 0 and end_probe.get('acked') == end_probe.get('sent')
+                  and not end_probe.get('timed_out') and not end_probe.get('connect_failed') and not end_probe.get('disconnected'),
+        'broker_log_exception_lines': sum(1 for l in lines if 'Exception' in l),
+        'broker_log_error_event_lines': sum(1 for l in lines if re.search(r'_ERROR\b|_FAILED\b|_REJECTED\b', l)),
+        'worker_deaths': sum(1 for l in lines if 'AgentTerminationException' in l and not l.startswith('\t')),
+    }
+
 
 def emqx_action(label):
     try:
