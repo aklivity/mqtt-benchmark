@@ -51,6 +51,8 @@ zilla_crash_dir: ""
 # true pins zilla.engine.cache.directory to /var/run/zilla/cache when the engine directory moves to a tmpfs (images whose zilla.properties does not
 # set it); false leaves the image's own value (images that set it to /var/lib/zilla/cache keep the fetch cache on the root volume either way)
 zilla_pin_cache_directory: true
+# true: a GC and safepoint log with timestamps (-Xlog:gc*,safepoint) of Zilla at /var/log/zilla/gc.log on the broker host, without the flight recorder; bin/run-scenario.sh collects it as gc.log.gz
+zilla_gc_log: false
 zilla_diagnostics: false
 # false: with zilla_diagnostics, record only the GC log. For images whose runtime has no jdk.jfr module
 zilla_jfr: true

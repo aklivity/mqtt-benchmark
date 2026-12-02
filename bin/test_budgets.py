@@ -35,5 +35,22 @@ class BudgetsTest(unittest.TestCase):
         self.assertEqual(found[('budgets0', 1, 7)], [(1, 500, 0), (2, 300, 1)])
 
 
+    def test_fast_mode_reads_only_the_produce_entries_at_known_offsets(self):
+        sampler = load('budgets-sampler')
+        with tempfile.TemporaryDirectory() as d:
+            os.makedirs(os.path.join(d, '.zilla', 'engine'))
+            path = os.path.join(d, '.zilla', 'engine', 'budgets0')
+            with open(path, 'wb') as f:
+                f.write(struct.pack('<qqq', 5, 402653184, 0).ljust(64, b'\0'))     # produce budget
+                f.write(struct.pack('<qqq', 9, 32768, 0).ljust(64, b'\0'))         # stream credit
+            rows = list(sampler.entries(d))
+            tracked = sampler.tracked_entries(d, rows)
+            self.assertEqual(tracked, {(path, 0): 5})
+            with open(path, 'r+b') as f:
+                f.write(struct.pack('<qqq', 5, 400000000, 2))
+            self.assertEqual(sampler.read_entry(path, 0, 5), ('budgets0', 0, 5, 400000000, 2))
+            self.assertIsNone(sampler.read_entry(path, 0, 6))                     # another id at that offset: not the tracked budget
+
+
 if __name__ == '__main__':
     unittest.main()

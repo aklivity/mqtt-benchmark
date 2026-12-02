@@ -137,6 +137,7 @@
           BROKER={{ broker }}
           MQTT_PORT={{ mqtt_port[broker] }}
           ZILLA_DIAGNOSTICS={{ zilla_diagnostics | bool | lower }}
+          ZILLA_GC_LOG={{ zilla_gc_log | bool | lower }}
         mode: "0644"
   tasks:
     - name: Zilla
@@ -152,7 +153,7 @@
             path: /var/log/zilla
             state: directory
             mode: "0777"   # written by the container's user, read by bin/run-scenario.sh through sudo
-          when: zilla_diagnostics | bool
+          when: zilla_diagnostics | bool or zilla_gc_log | bool
         - name: Crash directory and core dumps (zilla_crash_dir)
           ansible.builtin.shell: |
             mkdir -p {{ zilla_crash_dir }} && chmod 0777 {{ zilla_crash_dir }}
@@ -176,6 +177,10 @@
               if zilla_jfr | bool else "") ~ "'"
               if zilla_diagnostics | bool else '' }}
             java_options_all: "{{ zilla_java_options ~ (' -XX:ErrorFile=/crash/hs_err_pid%p.log -XX:OnError=/crash/abort-jvm.sh' if zilla_crash_dir | length > 0 else '') }}"
+            # zilla_gc_log: only the GC and safepoint log with timestamps (no flight recorder), to /var/log/zilla/gc.log; not used together with zilla_diagnostics, which has its own GC log
+            gc_log_args: >-
+              {{ "-v /var/log/zilla:/var/log/zilla -e JAVA_TOOL_OPTIONS='-Xlog:gc*,safepoint:file=/var/log/zilla/gc.log:time,uptime,level,tags'"
+              if (zilla_gc_log | bool) and not (zilla_diagnostics | bool) else '' }}
             java_options_args: >-
               {{ "-e JAVA_OPTIONS='" ~ java_options_all | trim ~ "'" if java_options_all | trim | length > 0 else '' }}
             crash_args: "{{ ('-v ' ~ zilla_crash_dir ~ ':/crash --ulimit core=-1 --init') if zilla_crash_dir | length > 0 else '' }}"
@@ -191,7 +196,7 @@
             produce_start_args: "{{ ('-Pzilla.binding.kafka.cache.produce.directory=/dev/shm/zilla-produce -Pzilla.binding.kafka.cache.produce.segment.bytes=' ~ zilla_produce_segment_bytes ~ ' ' ~ produce_index_arg) if zilla_produce_tmpfs_gib | int > 0 else '' }}"
           ansible.builtin.shell: |
             docker run -d --name zilla --network host --restart {{ broker_restart }} --ulimit nofile=1048576:1048576 \
-              -v /etc/zilla:/etc/zilla:ro {{ engine_tmpfs_args }} {{ produce_tmpfs_args }} {{ crash_args }} {{ diagnostics_args }} {{ java_options_args }} \
+              -v /etc/zilla:/etc/zilla:ro {{ engine_tmpfs_args }} {{ produce_tmpfs_args }} {{ crash_args }} {{ diagnostics_args }} {{ gc_log_args }} {{ java_options_args }} \
               -e KAFKA_BOOTSTRAP_SERVER={{ hostvars[groups['kafka'][0]].private_ip }}:9092 \
               -e ZILLA_INCUBATOR_ENABLED=true \
               {{ zilla_image }} start -e -v {{ zilla_start_args }} {{ directory_start_args }} {{ produce_start_args }}

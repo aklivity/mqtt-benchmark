@@ -75,10 +75,11 @@ class FakeBroker:
 
 
 class ProbeTest(unittest.TestCase):
-    def run_probe(self, qos):
+    def run_probe(self, qos, log=None):
         broker = FakeBroker()
+        env = dict(os.environ, **({'PROBE_LOG': log} if log else {}))
         out = subprocess.run([sys.executable, os.path.join(HERE, 'puback-probe.py'), '127.0.0.1', str(broker.port), '2', '2', 'test', '64',
-                              str(qos)], check=True, capture_output=True, text=True, timeout=60)
+                              str(qos)], check=True, capture_output=True, text=True, timeout=60, env=env)
         return json.loads(out.stdout), broker
 
     def test_every_qos_is_acked(self):
@@ -90,6 +91,28 @@ class ProbeTest(unittest.TestCase):
             self.assertEqual(result['timed_out'], 0)
             self.assertIsNotNone(result['first_ack_ms'])
             self.assertEqual(broker.published[qos], result['sent'])
+
+
+    def test_per_publish_log_has_a_row_per_publish_with_stages_and_phases(self):
+        import tempfile
+        for qos in (1, 2):
+            with tempfile.TemporaryDirectory() as d:
+                path = os.path.join(d, 'probe.csv')
+                result, _ = self.run_probe(qos, log=path)
+                lines = open(path).read().splitlines()
+                self.assertTrue(lines[0].startswith('# probe-log v1 run=test qos=%d connections=2' % qos))
+                self.assertIn('ticker_offset_ms=2370', lines[0])
+                self.assertEqual(lines[1], 'conn,seq,send_wall_ms,send_mono_ms,phase_ms,lat1_ms,lat2_ms,flag')
+                rows = [l.split(',') for l in lines[2:]]
+                self.assertEqual(len(rows), result['sent'])
+                self.assertTrue(all(r[7] == 'ok' and r[5] != '' for r in rows))
+                self.assertTrue(all((r[6] != '') == (qos == 2) for r in rows))
+                phases = {int(r[0]): [float(x[4]) for x in rows if x[0] == r[0]] for r in rows}
+                for conn, ph in phases.items():   # a connection keeps its phase inside the second
+                    self.assertLess(max(ph) - min(ph), 150, f'conn {conn} phase drifted: {ph}')
+                self.assertNotEqual(round(phases[0][0] / 50), round(phases[1][0] / 50) + 0.5)
+                seqs = sorted(int(r[1]) for r in rows if r[0] == '0')
+                self.assertEqual(seqs, list(range(1, len(seqs) + 1)))
 
 
 if __name__ == '__main__':

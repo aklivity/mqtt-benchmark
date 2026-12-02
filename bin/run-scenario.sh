@@ -61,6 +61,9 @@ RUN_ID=${RUN_ID:-"$NAME-$(date -u +%Y%m%dT%H%M%SZ)"}
 DIAG=${DIAG:-0}
 REC=${REC:-$DIAG}
 OFFSET_INTERVAL_S=${OFFSET_INTERVAL_S:-10}
+# FINE_REC=1 (needs REC=1 or DIAG=1) adds the one second recorders, see docs/fine-recording.md; it costs a little CPU on the broker, Kafka and client hosts
+FINE_REC=${FINE_REC:-0}
+CLIENT_SERIES_INTERVAL_S=${CLIENT_SERIES_INTERVAL_S:-$([ "$FINE_REC" = 1 ] && echo 1 || echo 5)}
 OUT="results/$RUN_ID"; mkdir -p "$OUT/clients" "$OUT/metrics"
 
 hosts() {   # hosts <group> <field: ansible_host|private_ip>
@@ -183,7 +186,7 @@ rec_tmpfs() {   # a guard on each tmpfs the Zilla container has (engine and prod
   # the engine's per-worker budgets files (the produce budget among them), every BUDGETS_INTERVAL_S seconds; read from outside the container
   on "$BROKER_PUB" "cat > $REC_DIR/budgets-sampler.py" < bin/budgets-sampler.py
   on "$BROKER_PUB" "pid=\$(pgrep -x java | head -1); if [ -n \"\$pid\" ] && sudo test -d /proc/\$pid/root/dev/shm/zilla-engine; then
-    sudo nohup python3 $REC_DIR/budgets-sampler.py /proc/\$pid/root/dev/shm/zilla-engine $REC_DIR/tmpfs --interval ${BUDGETS_INTERVAL_S:-15} > /dev/null 2>&1 < /dev/null &
+    sudo nohup python3 $REC_DIR/budgets-sampler.py /proc/\$pid/root/dev/shm/zilla-engine $REC_DIR/tmpfs --interval ${BUDGETS_INTERVAL_S:-$([ "$FINE_REC" = 1 ] && echo 1 || echo 15)} --full-every 15 > /dev/null 2>&1 < /dev/null &
     fi" < /dev/null
 }
 tmpfs_aborted() {   # 0 when the guard on the Zilla host has asked for the run to stop; prints why
@@ -209,10 +212,33 @@ rec_start() {
   on "$KAFKA_PUB" "sudo nohup python3 $REC_DIR/record-host.py $REC_DIR/kafka --interval 5 > /dev/null 2>&1 < /dev/null &" < /dev/null
   rec_tmpfs
   on "$KAFKA_PUB" "KAFKA_TOPIC=$KAFKA_TOPIC nohup bash $REC_DIR/record-offsets.sh $REC_DIR/offsets $OFFSET_INTERVAL_S > /dev/null 2>&1 < /dev/null &" < /dev/null
-  local k   # every emqtt-bench metrics page of every client host, every 5 s, with the epoch ms of each read
+  if [ "$FINE_REC" = 1 ]; then
+    on "$BROKER_PUB" "cat > $REC_DIR/record-sockets.py" < bin/record-sockets.py
+    on "$BROKER_PUB" "mkdir -p $REC_DIR/fine && nohup python3 $REC_DIR/record-sockets.py $REC_DIR/fine --port $MQTT_PORT > /dev/null 2>&1 < /dev/null &" < /dev/null
+    on "$KAFKA_PUB" "cat > $REC_DIR/record-kafka-sizes.py" < bin/record-kafka-sizes.py
+    on "$KAFKA_PUB" "mkdir -p $REC_DIR/kfine && nohup python3 $REC_DIR/record-kafka-sizes.py $REC_DIR/kfine --data /data/kafka --topic $KAFKA_TOPIC > /dev/null 2>&1 < /dev/null &" < /dev/null
+  fi
+  rec_clock
+  local k   # every emqtt-bench metrics page of every client host, every CLIENT_SERIES_INTERVAL_S seconds, with the epoch ms of each read
   for k in "${!CLIENTS[@]}"; do
-    on "${CLIENTS[$k]}" "mkdir -p $REC_DIR/metrics; nohup bash -c 'while [ ! -e $REC_DIR/metrics/stop ]; do for r in $PUB_API $SUB_API; do echo \"### \$(date +%s%3N) port \$r\"; curl -s localhost:\$r/metrics; done; sleep 5; done' > $REC_DIR/metrics/series.txt 2>&1 < /dev/null &" < /dev/null
+    on "${CLIENTS[$k]}" "mkdir -p $REC_DIR/metrics; nohup bash -c 'while [ ! -e $REC_DIR/metrics/stop ]; do for r in $PUB_API $SUB_API; do echo \"### \$(date +%s%3N) port \$r\"; curl -s localhost:\$r/metrics; done; sleep $CLIENT_SERIES_INTERVAL_S; done' > $REC_DIR/metrics/series.txt 2>&1 < /dev/null &" < /dev/null
   done
+}
+rec_clock() {   # clock-offsets.txt: how far each host's clock is from this host's, by the round trip of `date +%s%3N` over ssh (best of 7), plus chrony's own figure
+  local role h i a b r best_rtt best_off line
+  {
+    echo "# role host rtt_ms offset_ms (host clock minus this host's clock at the middle of the round trip; the error is at most rtt/2 plus ssh jitter) chrony_system_time"
+    for role in broker kafka $(for i in "${!CLIENTS[@]}"; do echo "client$i"; done); do
+      case $role in broker) h=$BROKER_PUB;; kafka) h=$KAFKA_PUB;; client*) h=${CLIENTS[${role#client}]};; esac
+      best_rtt=999999; best_off=0
+      for i in 1 2 3 4 5 6 7; do
+        a=$(date +%s%3N); r=$(on "$h" 'date +%s%3N' < /dev/null 2>/dev/null) || continue; b=$(date +%s%3N)
+        if [ $((b - a)) -lt "$best_rtt" ]; then best_rtt=$((b - a)); best_off=$((r - (a + b) / 2)); fi
+      done
+      line=$(on "$h" 'chronyc tracking 2>/dev/null | grep -E "System time" | head -1' < /dev/null 2>/dev/null | tr -s ' ' | tr ' ' '_') || line=
+      echo "$role $h $best_rtt $best_off ${line:-chrony_n/a}"
+    done
+  } > "$OUT/clock-offsets.txt" 2>/dev/null || log "recorder: clock offsets failed"
 }
 rec_meta() {   # what ran: image digest and revision label, the JVM options, host uptime and the run's index since the broker host started
   local env labels up idx
@@ -254,7 +280,8 @@ rec_cloudwatch() {   # EBS volume and instance EBS metrics for the run, from the
 rec_stop() {
   local h name i k
   on "$BROKER_PUB" "sudo touch $REC_DIR/broker/stop; sudo touch $REC_DIR/tmpfs/stop 2>/dev/null" < /dev/null || true
-  on "$KAFKA_PUB" "sudo touch $REC_DIR/kafka/stop; touch $REC_DIR/offsets/stop" < /dev/null || true
+  on "$BROKER_PUB" "touch $REC_DIR/fine/stop 2>/dev/null; true" < /dev/null || true
+  on "$KAFKA_PUB" "sudo touch $REC_DIR/kafka/stop; touch $REC_DIR/offsets/stop; touch $REC_DIR/kfine/stop 2>/dev/null; true" < /dev/null || true
   for k in "${!CLIENTS[@]}"; do
     ont "${CLIENTS[$k]}" "touch $REC_DIR/metrics/stop; sleep 6; tar czf - -C $REC_DIR metrics" < /dev/null > "$OUT/recorder-client-$k.tgz" || true
   done
@@ -263,8 +290,8 @@ rec_stop() {
       && on "$KAFKA_PUB" "test -e $REC_DIR/kafka/done && test -e $REC_DIR/offsets/done" < /dev/null && break
     sleep 2
   done
-  ont "$BROKER_PUB" "tar czf - -C $REC_DIR broker \$(test -d $REC_DIR/tmpfs && echo tmpfs)" < /dev/null > "$OUT/recorder-broker.tgz" || log "recorder: broker tarball failed"
-  ont "$KAFKA_PUB" "tar czf - -C $REC_DIR kafka offsets" < /dev/null > "$OUT/recorder-kafka.tgz" || log "recorder: kafka tarball failed"
+  ont "$BROKER_PUB" "tar czf - -C $REC_DIR broker \$(test -d $REC_DIR/tmpfs && echo tmpfs) \$(test -d $REC_DIR/fine && echo fine)" < /dev/null > "$OUT/recorder-broker.tgz" || log "recorder: broker tarball failed"
+  ont "$KAFKA_PUB" "tar czf - -C $REC_DIR kafka offsets \$(test -d $REC_DIR/kfine && echo kfine)" < /dev/null > "$OUT/recorder-kafka.tgz" || log "recorder: kafka tarball failed"
 }
 # IDLE_GAP_S (pubsub only): after the measurement window the publishers stop (IDLE_MODE=pause freezes the bench-pub containers, their
 # connections stay open; IDLE_MODE=reconnect removes them, so every connection closes), nothing is sent for IDLE_GAP_S seconds, the probe
@@ -282,12 +309,13 @@ idle_phase() {
   sleep "$IDLE_GAP_S"
   ik0=$(offsets "$OUT/offsets-idle0.txt")
   ev idle_probe_start
-  ont "${CLIENTS[0]}" "PROBE_ACK_TIMEOUT_S=${IDLE_PROBE_ACK_TIMEOUT_S:-30} python3 /opt/mqtt-benchmark/puback-probe.py $BROKER_IP $MQTT_PORT $PROBE_CONNECTIONS ${IDLE_PROBE_S:-30} $RUN_ID-idle $PAYLOAD_BYTES $QOS \
+  ont "${CLIENTS[0]}" "PROBE_LOG=/tmp/probe-idle-$RUN_ID.csv PROBE_ACK_TIMEOUT_S=${IDLE_PROBE_ACK_TIMEOUT_S:-30} python3 /opt/mqtt-benchmark/puback-probe.py $BROKER_IP $MQTT_PORT $PROBE_CONNECTIONS ${IDLE_PROBE_S:-30} $RUN_ID-idle $PAYLOAD_BYTES $QOS \
     > /tmp/probe-idle-$RUN_ID.json 2>/tmp/probe-idle-$RUN_ID.err < /dev/null" || log "idle probe did not finish"
   sleep 5   # the last records reach Kafka
   ik1=$(offsets "$OUT/offsets-idle1.txt")
   ev idle_probe_done
   ont "${CLIENTS[0]}" "cat /tmp/probe-idle-$RUN_ID.json" > "$OUT/puback-probe-idle.json" 2>/dev/null || true
+  ont "${CLIENTS[0]}" "gzip -c /tmp/probe-idle-$RUN_ID.csv" > "$OUT/probe-log-idle.csv.gz" 2>/dev/null || true
   if [ "$mode" = reconnect ]; then
     start_publishers
     CONNECTED=$(wait_for pub connect_succ "$PUBLISHERS" $(( PUBLISHERS / PUB_CONN_RATE * 3 + 120 )))
@@ -324,10 +352,11 @@ end_probe_phase() {
   for k in "${!CLIENTS[@]}"; do on "${CLIENTS[$k]}" "docker rm -f bench-pub >/dev/null 2>&1 || true"; done
   sleep "${END_PROBE_GAP_S:-10}"
   ev end_probe_start
-  ont "${CLIENTS[0]}" "PROBE_ACK_TIMEOUT_S=${END_PROBE_ACK_TIMEOUT_S:-10} python3 /opt/mqtt-benchmark/puback-probe.py $BROKER_IP $MQTT_PORT $END_PROBE_CONNECTIONS ${END_PROBE_S:-5} $RUN_ID-end $PAYLOAD_BYTES $QOS \
+  ont "${CLIENTS[0]}" "PROBE_LOG=/tmp/probe-end-$RUN_ID.csv PROBE_ACK_TIMEOUT_S=${END_PROBE_ACK_TIMEOUT_S:-10} python3 /opt/mqtt-benchmark/puback-probe.py $BROKER_IP $MQTT_PORT $END_PROBE_CONNECTIONS ${END_PROBE_S:-5} $RUN_ID-end $PAYLOAD_BYTES $QOS \
     > /tmp/probe-end-$RUN_ID.json 2>/tmp/probe-end-$RUN_ID.err < /dev/null" || log "end probe did not finish"
   ev end_probe_done
   ont "${CLIENTS[0]}" "cat /tmp/probe-end-$RUN_ID.json" > "$OUT/puback-probe-end.json" 2>/dev/null || true
+  ont "${CLIENTS[0]}" "gzip -c /tmp/probe-end-$RUN_ID.csv" > "$OUT/probe-log-end.csv.gz" 2>/dev/null || true
 }
 
 log "run $RUN_ID ($MODE) on $N client hosts"
@@ -384,7 +413,7 @@ log "warm-up ${WARMUP_S}s"; sleep "$WARMUP_S"; ev warmup_end
 diag diag_histogram start
 
 if [ "$MODE" = pubsub ] && [ "$PROBE_CONNECTIONS" -gt 0 ]; then
-  on "${CLIENTS[0]}" "PROBE_PROGRESS=/tmp/probe-$RUN_ID.progress nohup python3 /opt/mqtt-benchmark/puback-probe.py $BROKER_IP $MQTT_PORT $PROBE_CONNECTIONS $DURATION_S $RUN_ID $PAYLOAD_BYTES $QOS \
+  on "${CLIENTS[0]}" "PROBE_LOG=/tmp/probe-$RUN_ID.csv PROBE_PROGRESS=/tmp/probe-$RUN_ID.progress nohup python3 /opt/mqtt-benchmark/puback-probe.py $BROKER_IP $MQTT_PORT $PROBE_CONNECTIONS $DURATION_S $RUN_ID $PAYLOAD_BYTES $QOS \
     < /dev/null > /tmp/probe-$RUN_ID.json 2>/tmp/probe-$RUN_ID.err &"
   ev probe_start
 fi
@@ -406,11 +435,13 @@ if [ "$MODE" = pubsub ] && [ "$PROBE_CONNECTIONS" -gt 0 ]; then
   done
   on "${CLIENTS[0]}" "cat /tmp/probe-$RUN_ID.json" > "$OUT/puback-probe.json" 2>/dev/null || true
   on "${CLIENTS[0]}" "cat /tmp/probe-$RUN_ID.progress /tmp/probe-$RUN_ID.err" > "$OUT/puback-probe-progress.txt" 2>/dev/null || true
+  on "${CLIENTS[0]}" "gzip -c /tmp/probe-$RUN_ID.csv" > "$OUT/probe-log.csv.gz" 2>/dev/null || true
   ev probe_done
 fi
 if [ "$MODE" = pubsub ] && [ -n "${IDLE_GAP_S:-}" ] && [ "$ABORTED" != 1 ]; then idle_phase; fi
 if [ "$MODE" = pubsub ] && [ -n "${END_PROBE_CONNECTIONS:-}" ] && [ "$ABORTED" != 1 ]; then end_probe_phase; fi
 rec rec_stop; rec rec_cloudwatch
+[ "$(grep -c '^ZILLA_GC_LOG=true' <<< "$(on "$BROKER_PUB" cat /opt/mqtt-benchmark/broker.env)")" = 1 ] && ont "$BROKER_PUB" "sudo gzip -c /var/log/zilla/gc.log" > "$OUT/gc.log.gz" 2>/dev/null || true
 
 W="$((T1 - T0))s"
 cpu() { promq "avg_over_time((100 * (1 - avg(rate(node_cpu_seconds_total{role=\"$1\",mode=\"idle\"}[1m]))))[$W:15s])" "$T1"; }
