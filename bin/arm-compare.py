@@ -120,8 +120,13 @@ def vmstat_cs(text, t0, t1):
 
 
 def worker_deltas(text, t0, t1, tick_hz=100):
-    """{worker name: (cpu seconds, voluntary cs/s, involuntary cs/s)} from the first to the last sample of each engine worker thread in the window."""
-    first, last = {}, {}
+    """{worker label: (cpu seconds, voluntary cs/s, involuntary cs/s)} from the first to the last sample of each engine worker thread in the window.
+
+    The kernel thread name holds 15 characters, so on a host with 10 or more workers 'engine/worker#10' to '#19' all read 'engine/worker#1' (and 20-29, 30-31
+    likewise): the threads are told apart by their thread id, and numbered in creation order (the engine creates worker 0, 1, 2 ... in order, so the lowest
+    thread id is worker 0).
+    """
+    first, last, name = {}, {}, {}
     for line in text.splitlines():
         p = line.split('\t')
         if len(p) < 12 or not p[3].startswith('engine/worker'):
@@ -129,15 +134,17 @@ def worker_deltas(text, t0, t1, tick_hz=100):
         t = int(p[0])
         if (t0 is not None and t < t0) or (t1 is not None and t > t1):
             continue
+        tid = int(p[1])
         sample = (t, int(p[5]) + int(p[6]), int(p[10]), int(p[11]))
-        first.setdefault(p[3], sample)
-        last[p[3]] = sample
+        first.setdefault(tid, sample)
+        last[tid] = sample
+        name[tid] = p[3]
     out = {}
-    for name, a in first.items():
-        b = last[name]
+    for rank, tid in enumerate(sorted(first)):
+        a, b = first[tid], last[tid]
         dt = max(1e-9, (b[0] - a[0]) / 1000.0)
-        out[name] = ((b[1] - a[1]) / tick_hz, (b[2] - a[2]) / dt, (b[3] - a[3]) / dt)
-    return dict(sorted(out.items(), key=lambda kv: int(kv[0].split('#')[-1])))
+        out[f'engine/worker#{rank}'] = ((b[1] - a[1]) / tick_hz, (b[2] - a[2]) / dt, (b[3] - a[3]) / dt)
+    return out
 
 
 def host_stats(run, t0, t1):

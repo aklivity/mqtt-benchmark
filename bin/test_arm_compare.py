@@ -80,6 +80,14 @@ class ArmCompareTest(unittest.TestCase):
         self.assertAlmostEqual(vol, 100.0, places=0)
         self.assertAlmostEqual(invol, 3.0, places=0)
 
+    def test_workers_with_truncated_names_are_told_apart_by_thread_id(self):
+        rows = ''.join(f'{T0 + s * 1000}\t{3000 + w}\t{w}\tengine/worker#1\tS\t{s * 10}\t0\t0\t0\t0\t{s * 50}\t{s}\twait\n'
+                       for s in range(10) for w in range(12))
+        workers = ac.worker_deltas(rows, T0, T0 + 20000)
+        self.assertEqual(len(workers), 12)
+        self.assertEqual(list(workers)[:3], ['engine/worker#0', 'engine/worker#1', 'engine/worker#2'])
+        self.assertAlmostEqual(sum(w[0] for w in workers.values()), 12 * 9 * 10 / 100, places=3)
+
     def test_overlap(self):
         self.assertTrue(ac.overlap([1, 3], [2, 4]))
         self.assertFalse(ac.overlap([1, 2], [3, 4]))
