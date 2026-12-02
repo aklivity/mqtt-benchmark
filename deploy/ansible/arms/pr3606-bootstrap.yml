@@ -1,0 +1,11 @@
+# The staged configuration for PR #3606 (image zilla-bisect:pr3606-26242e2, tip 26242e21bdaf1195b04541474b0c2ba233eb7f78; this base defaults the engine select
+# backoff to 1 ms): arm a of the produce staging runs: flag on, engine tmpfs 24 GiB, separate 16 GiB produce tmpfs, 8 MiB produce segments, derived produce
+# capacity, the fetch cache on the root volume (the image's /var/lib/zilla/cache), the cache_server bootstrap block ON (zilla_cache_bootstrap: the subscribe scenarios).
+# bin/table-driver.sh <scenario>: a scenario file's ARM_FILE names this file; or DEPLOY_ARGS="-e @/opt/mqtt-benchmark-src/deploy/ansible/arms/pr3606.yml".
+zilla_image: zilla-bisect:pr3606-26242e2
+zilla_image_loaded: true
+zilla_pin_cache_directory: false
+zilla_produce_tmpfs_gib: 16
+zilla_start_args: -Pzilla.binding.mqtt.session.state.store.enabled=true -Pzilla.binding.kafka.cache.produce.segment.bytes=8388608
+zilla_crash_dir: /var/log/zilla-crash
+zilla_cache_bootstrap: true

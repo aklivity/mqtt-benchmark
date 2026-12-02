@@ -216,6 +216,18 @@ else:
     })
 
 
+broker_log_path = os.path.join(run_dir, f"{values['broker']}.log")
+if os.path.exists(broker_log_path):
+    # what the broker log says, for every scenario: exception lines, error events, engine worker deaths, and whether the cache_server bootstrap block was on
+    broker_lines = open(broker_log_path, errors='replace').read().splitlines()
+    yaml_path = os.path.join(run_dir, 'zilla.yaml')
+    summary['broker_log'] = {
+        'exception_lines': sum(1 for l in broker_lines if 'Exception' in l),
+        'error_event_lines': sum(1 for l in broker_lines if re.search(r'_ERROR\b|_FAILED\b|_REJECTED\b', l)),
+        'worker_deaths': sum(1 for l in broker_lines if 'AgentTerminationException' in l),
+        'cache_bootstrap': ('bootstrap:' in open(yaml_path).read()) if os.path.exists(yaml_path) else None,
+    }
+
 idle_path = os.path.join(run_dir, 'idle.json')
 if values['mode'] != 'conn' and os.path.exists(idle_path):
     # the pause/probe/resume phase (IDLE_GAP_S): what the probe sent against the Kafka records it added while no load ran, and the

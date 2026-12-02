@@ -1,10 +1,10 @@
-# The staged run for PR #3606 head 00af612ff39b577e396a64d3a0929fd5eea39ed0 (stack base f01d30d940, contains #3537): the configuration of arm a
-# of the produce staging runs (flag on, engine tmpfs 24 GiB, separate 16 GiB produce tmpfs, 8 MiB produce segments, derived produce capacity) with
-# the engine's select backoff at 1 ms (this base defaults to 5 ms).
-# bin/table-driver.sh mqtt-kafka-100k-endprobe-win-f with DEPLOY_ARGS="-e @/opt/mqtt-benchmark-src/deploy/ansible/arms/pr3606.yml".
-zilla_image: zilla-bisect:pr3606-00af612
+# The staged configuration for PR #3606 (image zilla-bisect:pr3606-26242e2, tip 26242e21bdaf1195b04541474b0c2ba233eb7f78; this base defaults the engine select
+# backoff to 1 ms): arm a of the produce staging runs: flag on, engine tmpfs 24 GiB, separate 16 GiB produce tmpfs, 8 MiB produce segments, derived produce
+# capacity, the fetch cache on the root volume (the image's /var/lib/zilla/cache), the cache_server bootstrap block OFF.
+# bin/table-driver.sh <scenario>: a scenario file's ARM_FILE names this file; or DEPLOY_ARGS="-e @/opt/mqtt-benchmark-src/deploy/ansible/arms/pr3606.yml".
+zilla_image: zilla-bisect:pr3606-26242e2
 zilla_image_loaded: true
 zilla_pin_cache_directory: false
 zilla_produce_tmpfs_gib: 16
-zilla_start_args: -Pzilla.binding.mqtt.session.state.store.enabled=true -Pzilla.engine.backoff.max.select.millis=1 -Pzilla.binding.kafka.cache.produce.segment.bytes=8388608
+zilla_start_args: -Pzilla.binding.mqtt.session.state.store.enabled=true -Pzilla.binding.kafka.cache.produce.segment.bytes=8388608
 zilla_crash_dir: /var/log/zilla-crash

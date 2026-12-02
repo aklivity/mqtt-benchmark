@@ -13,6 +13,7 @@
 set -u
 : "${BUCKET:?set BUCKET (terraform output bucket_name in deploy/terraform-controller)}"
 cd "${SRC:-/opt/mqtt-benchmark-src}"
+SRC_DIR=$(pwd)
 KEY=/home/ubuntu/.ssh/id_ed25519; INV=deploy/inventory-private.ini
 SSHO=(-i "$KEY" -o StrictHostKeyChecking=no -o LogLevel=ERROR -o ConnectTimeout=8)
 grp() { awk -v g="[$1]" '/^\[/{f=($0==g); next} f&&NF{for(i=2;i<=NF;i++){split($i,kv,"=");if(kv[1]=="private_ip")print kv[2]}}' "$INV"; }
@@ -53,7 +54,10 @@ windowprobes() {  # windowprobes <run> <profile:0|1> <duration_s>: thread dumps 
 for s in "$@"; do
   RUN="$s-$(date -u +%Y%m%dT%H%M%SZ)"; rm -f /tmp/health.stop
   st "deploy for $s ($RUN)"
-  (cd deploy/ansible && ansible-playbook deploy.yaml -i ../inventory-private.ini --private-key "$KEY" $DEPLOY_ARGS) > "/tmp/deploy-$RUN.log" 2>&1 || st "DEPLOY FAILED for $s"
+  # a scenario file may name its own deploy settings (ARM_FILE=deploy/ansible/arms/<name>.yml, relative to the source directory); it replaces DEPLOY_ARGS
+  ARM=$( (source "scenarios/$s.env" >/dev/null 2>&1; echo "${ARM_FILE:-}") )
+  DEPLOY_ARGS_RUN=${ARM:+-e @$SRC_DIR/$ARM}; DEPLOY_ARGS_RUN=${DEPLOY_ARGS_RUN:-$DEPLOY_ARGS}
+  (cd deploy/ansible && ansible-playbook deploy.yaml -i ../inventory-private.ini --private-key "$KEY" $DEPLOY_ARGS_RUN) > "/tmp/deploy-$RUN.log" 2>&1 || st "DEPLOY FAILED for $s"
   mkdir -p "results/$RUN"
   health "$RUN" & HP=$!
   PROF=0; case "$s" in *mqtt-kafka-100k*) PROF=1;; esac   # thread-dump profile only for the 100K scenarios
@@ -82,5 +86,11 @@ for s in "$@"; do
   scp "${SSHO[@]}" bin/kafka-batch-stats.sh ubuntu@$KAFKA:/tmp/kafka-batch-stats.sh >/dev/null 2>&1 && ssh "${SSHO[@]}" ubuntu@$KAFKA "bash /tmp/kafka-batch-stats.sh mqtt-devices 0; bash /tmp/kafka-batch-stats.sh mqtt-devices 7" > "results/$RUN/kafka-batches.txt" 2>&1 || true
   tar czf "/tmp/$RUN.tgz" -C results "$RUN" && aws s3 cp "/tmp/$RUN.tgz" "s3://$BUCKET/results/$RUN.tgz" --only-show-errors
   st "done $s rc=$rc ($RUN)"
+  # STOP_ON_FAILURE=1 (default): a failed run, a broker that is no longer running or a tmpfs guard abort ends the list, so an unattended suite does not
+  # spend on after a crash; the hosts stay up for the operator to inspect until the guard ends them
+  BSTATE=$(python3 -c 'import json,sys; v=json.load(open(sys.argv[1])); print(v.get("broker_state","?"), v.get("aborted_by_tmpfs_guard",0))' "results/$RUN/run-values.json" 2>/dev/null || echo "? ?")
+  if [ "${STOP_ON_FAILURE:-1}" = 1 ] && { [ "$rc" != 0 ] || [ "${BSTATE%% *}" != running ] || [ "${BSTATE##* }" != 0 ]; }; then
+    st "STOPPED after $s: rc=$rc broker_state/aborted=$BSTATE; remaining scenarios not run"; break
+  fi
 done
 st "ALL DONE"
