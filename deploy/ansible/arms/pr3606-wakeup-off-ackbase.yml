@@ -1,0 +1,8 @@
+# The pr3606-wakeup-off arm on the build f16af664cf (zilla-bisect:ack-base-f16af66), default settings (16 partitions).
+zilla_image: zilla-bisect:ack-base-f16af66
+zilla_image_loaded: true
+zilla_pin_cache_directory: false
+zilla_produce_tmpfs_gib: 16
+zilla_start_args: -Pzilla.engine.worker.wakeup=false -Pzilla.binding.mqtt.session.state.store.enabled=true -Pzilla.binding.kafka.cache.produce.segment.bytes=8388608
+zilla_crash_dir: /var/log/zilla-crash
+zilla_gc_log: true
