@@ -101,6 +101,8 @@ async def client(i, start_at):
     topic = f'device/{RUN}-probe-{i}'
     try:
         reader, writer = await asyncio.wait_for(asyncio.open_connection(HOST, PORT), 10)
+        if LOG:
+            LOG.write(f'# conn_port {i} {"{}:{}".format(*writer.get_extra_info("sockname")[:2])}\n')   # the local address of the connection, to find its packets in a capture
         connect = utf8('MQTT') + bytes([4, 0x02]) + struct.pack('>H', 300) + utf8(cid)   # clean session, keepalive 300
         writer.write(packet(0x10, connect))
         first, body = await asyncio.wait_for(read_packet(reader), 10)

@@ -129,6 +129,35 @@ try:
 except Exception:
     print("null")   # monitoring host unreachable: report no value instead of aborting the run
 '; }
+# NET_SNAP=1 (default): ethtool -S, /proc/net/softnet_stat and `ip -s link` of the network device on every host at t0 and t1 (window totals of the ENA
+# allowance and drop counters; net/<host>-t0|t1.txt). A missing ethtool shows as its error text.
+net_snapshot() {   # net_snapshot <label>
+  [ "${NET_SNAP:-1}" = 1 ] || return 0
+  mkdir -p "$OUT/net"
+  local k role cmd='nic=$(ip route show default | sed -n "s/.* dev \([^ ]*\).*/\1/p" | head -1); echo "## nic $nic $(date +%s%3N)"; ethtool -S $nic 2>&1; echo "## softnet_stat"; cat /proc/net/softnet_stat; echo "## ip -s link"; ip -s link show $nic'
+  on "$BROKER_PUB" "$cmd" < /dev/null > "$OUT/net/broker-$1.txt" 2>&1 || true
+  on "$KAFKA_PUB" "$cmd" < /dev/null > "$OUT/net/kafka-$1.txt" 2>&1 || true
+  for k in "${!CLIENTS[@]}"; do on "${CLIENTS[$k]}" "$cmd" < /dev/null > "$OUT/net/client-$k-$1.txt" 2>&1 || true; done
+}
+# TCPDUMP=1 (Zilla host only): a TCPDUMP_S (60) second packet capture of the MQTT and Kafka ports TCPDUMP_AT_S (300) seconds after t0, see bin/capture-ring.sh;
+# the probe flows and the Kafka flows are filtered out after the run into capture/probe.pcap.gz and capture/kafka.pcap.gz. It perturbs the host a little (a copy
+# of every packet): a run with it is a capture run, not a clean arm.
+capture_start() {
+  [ "${TCPDUMP:-0}" = 1 ] && [ "$BROKER" = zilla ] || return 0
+  on "$BROKER_PUB" "cat > /tmp/capture-ring.sh" < bin/capture-ring.sh
+  on "$BROKER_PUB" "sudo nohup bash /tmp/capture-ring.sh start ${TCPDUMP_AT_S:-300} ${TCPDUMP_S:-60} $MQTT_PORT ${CAPTURE_IFACE:-} > /dev/null 2>&1 < /dev/null &" < /dev/null
+}
+capture_collect() {
+  [ "${TCPDUMP:-0}" = 1 ] && [ "$BROKER" = zilla ] || return 0
+  mkdir -p "$OUT/capture"
+  local ports client_ip; client_ip=$(hosts clients private_ip | head -1)
+  ports=$(zcat "$OUT/probe-log.csv.gz" 2>/dev/null | sed -n 's/^# conn_port [0-9]* [^:]*:\([0-9]*\)$/\1/p')
+  echo "$ports" | STEP_TIMEOUT_S=900 ont "$BROKER_PUB" "sudo bash /tmp/capture-ring.sh collect $RUN_ID $client_ip" > "$OUT/capture/collect.txt" 2>&1 || log "capture collect failed, see capture/collect.txt"
+  for f in probe kafka; do
+    STEP_TIMEOUT_S=600 ont "$BROKER_PUB" "sudo cat /dev/shm/pcap/$f.pcap.gz" < /dev/null > "$OUT/capture/$f.pcap.gz" 2>/dev/null || true
+  done
+  on "$BROKER_PUB" "sudo rm -rf /dev/shm/pcap" < /dev/null || true
+}
 COMMON="-h $BROKER_IP -p $MQTT_PORT -V $MQTT_VERSION -k $KEEPALIVE_S -C $CLEAN_SESSION${SESSION_EXPIRY_S:+ -x $SESSION_EXPIRY_S}"
 bench() {  # bench <host index> <name> <api port> <args...>
   local k=$1 name=$2 port=$3; shift 3
@@ -383,6 +412,11 @@ for h in "${CLIENTS[@]}"; do on "$h" "docker rm -f bench-pub bench-sub bench-con
 
 CONNECTED=0; SUBSCRIBED=0
 rec rec_start; rec rec_locations; rec rec_meta
+# HOST_PREP_SCRIPT=<path>: when the file exists, it runs on the broker host with "start" before the load and with "stop" after it; its output is kept in host-prep.txt.
+if [ -n "${HOST_PREP_SCRIPT:-}" ] && [ -f "$HOST_PREP_SCRIPT" ]; then
+  on "$BROKER_PUB" "cat > /tmp/host-prep.sh" < "$HOST_PREP_SCRIPT"
+  on "$BROKER_PUB" "sudo bash /tmp/host-prep.sh start" < /dev/null > "$OUT/host-prep.txt" 2>&1 || log "host preparation failed, see host-prep.txt"
+fi
 if [ "$MODE" = conn ]; then
   ev ramp_start
   for k in "${!CLIENTS[@]}"; do
@@ -423,7 +457,7 @@ if [ "$MODE" = pubsub ] && [ "$PROBE_CONNECTIONS" -gt 0 ]; then
     < /dev/null > /tmp/probe-$RUN_ID.json 2>/tmp/probe-$RUN_ID.err &"
   ev probe_start
 fi
-ev t0; T0=$(date +%s); K0=$(offsets "$OUT/offsets-t0.txt"); snapshot t0; emqx_action t0
+ev t0; T0=$(date +%s); K0=$(offsets "$OUT/offsets-t0.txt"); snapshot t0; emqx_action t0; net_snapshot t0; capture_start
 log "measuring for ${DURATION_S}s"
 if [ "$DIAG" = 1 ]; then
   measure_wait $((DURATION_S / 2))
@@ -431,7 +465,7 @@ if [ "$DIAG" = 1 ]; then
 else
   measure_wait "$DURATION_S"
 fi
-ev t1; T1=$(date +%s); K1=$(offsets "$OUT/offsets-t1.txt"); snapshot t1; emqx_action t1
+ev t1; T1=$(date +%s); K1=$(offsets "$OUT/offsets-t1.txt"); snapshot t1; emqx_action t1; net_snapshot t1
 if [ "$MODE" = pubsub ] && [ "$PROBE_CONNECTIONS" -gt 0 ]; then
   # The probe writes its summary only when its last publish has been acked or has timed out (10 s), so under load it
   # can still be running a while after T1: wait for a complete JSON, up to 60 s, before the clients are torn down.
@@ -442,11 +476,15 @@ if [ "$MODE" = pubsub ] && [ "$PROBE_CONNECTIONS" -gt 0 ]; then
   on "${CLIENTS[0]}" "cat /tmp/probe-$RUN_ID.json" > "$OUT/puback-probe.json" 2>/dev/null || true
   on "${CLIENTS[0]}" "cat /tmp/probe-$RUN_ID.progress /tmp/probe-$RUN_ID.err" > "$OUT/puback-probe-progress.txt" 2>/dev/null || true
   on "${CLIENTS[0]}" "gzip -c /tmp/probe-$RUN_ID.csv" > "$OUT/probe-log.csv.gz" 2>/dev/null || true
+  capture_collect
   ev probe_done
 fi
 if [ "$MODE" = pubsub ] && [ -n "${IDLE_GAP_S:-}" ] && [ "$ABORTED" != 1 ]; then idle_phase; fi
 if [ "$MODE" = pubsub ] && [ -n "${END_PROBE_CONNECTIONS:-}" ] && [ "$ABORTED" != 1 ]; then end_probe_phase; fi
 rec rec_stop; rec rec_cloudwatch
+if [ -n "${HOST_PREP_SCRIPT:-}" ] && [ -f "$HOST_PREP_SCRIPT" ]; then
+  on "$BROKER_PUB" "sudo bash /tmp/host-prep.sh stop" < /dev/null > "$OUT/host-prep-stop.txt" 2>&1 || log "host preparation stop failed, see host-prep-stop.txt"
+fi
 [ "$(grep -c '^ZILLA_GC_LOG=true' <<< "$(on "$BROKER_PUB" cat /opt/mqtt-benchmark/broker.env)")" = 1 ] && ont "$BROKER_PUB" "sudo gzip -c /var/log/zilla/gc.log" > "$OUT/gc.log.gz" 2>/dev/null || true
 
 W="$((T1 - T0))s"

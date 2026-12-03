@@ -103,7 +103,10 @@ class ProbeTest(unittest.TestCase):
                 self.assertTrue(lines[0].startswith('# probe-log v1 run=test qos=%d connections=2' % qos))
                 self.assertIn('ticker_offset_ms=2370', lines[0])
                 self.assertEqual(lines[1], 'conn,seq,send_wall_ms,send_mono_ms,phase_ms,lat1_ms,lat2_ms,flag')
-                rows = [l.split(',') for l in lines[2:]]
+                ports = [l for l in lines[2:] if l.startswith('# conn_port ')]
+                self.assertEqual(len(ports), 2)
+                self.assertRegex(ports[0], r'^# conn_port \d+ 127\.0\.0\.1:\d+$')
+                rows = [l.split(',') for l in lines[2:] if not l.startswith('#')]
                 self.assertEqual(len(rows), result['sent'])
                 self.assertTrue(all(r[7] == 'ok' and r[5] != '' for r in rows))
                 self.assertTrue(all((r[6] != '') == (qos == 2) for r in rows))

@@ -18,6 +18,7 @@ Written every second:
   meminfo.tsv     MemAvailable, Dirty, Writeback, WritebackTmp, Mapped, Cached, Shmem (kB)
   vmstat-proc.tsv nr_dirty nr_writeback nr_dirtied nr_written, the two dirty thresholds (pages), pgfault pgmajfault, pgscan_*
   pressure.tsv    /proc/pressure/io, memory and cpu (PSI) when the kernel has them
+  softirqs.tsv    /proc/softirqs NET_RX and NET_TX: the count per cpu (cumulative)
   cpustat.tsv     /proc/stat cpu lines (total and per cpu): user nice system idle iowait irq softirq steal, in clock ticks
   procs.tsv       pid, comm, utime, stime of every process or kernel thread whose name matches kworker, kswapd, jbd2,
                   ksoftirqd, containerd, dockerd, java, snapd, amazon-ssm (the kworker flush threads are the writeback)
@@ -120,7 +121,7 @@ def sample_procs(f, t):
 
 def per_second():
     ds, mem, vm, psi = out('diskstats.tsv'), out('meminfo.tsv'), out('vmstat-proc.tsv'), out('pressure.tsv')
-    cpus, procs = out('cpustat.tsv'), out('procs.tsv')
+    cpus, procs, softirqs = out('cpustat.tsv'), out('procs.tsv'), out('softirqs.tsv')
     while not stop.is_set():
         t = now_ms()
         for line in open('/proc/diskstats'):
@@ -131,6 +132,9 @@ def per_second():
             if line.startswith('cpu'):
                 cpus.write(f'{t}\t' + '\t'.join(line.split()[:9]) + '\n')
         sample_procs(procs, t)
+        for line in open('/proc/softirqs'):
+            if line.split()[0] in ('NET_RX:', 'NET_TX:'):
+                softirqs.write(f'{t}\t' + '\t'.join(line.split()) + '\n')
         m = key_values('/proc/meminfo', MEM_KEYS, ':')
         mem.write(f'{t}\t' + '\t'.join(f'{k}={m.get(k, "")}' for k in MEM_KEYS) + '\n')
         v = key_values('/proc/vmstat', VM_KEYS, ' ')
