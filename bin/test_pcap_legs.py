@@ -86,6 +86,18 @@ class PcapLegsTest(unittest.TestCase):
         self.assertEqual(got, [(11, 10), (12, 348)])
         self.assertEqual(round((ex[0][1] - ex[0][0]) * 1000), 2)   # the request took 2 ms to leave the host
 
+    def test_produce_request_sizes_by_phase_of_the_second(self):
+        pk, nxt = [], 5000
+        for corr, t, size in ((11, 10.05, 3000), (12, 10.12, 3000), (13, 11.15, 3000), (14, 11.43, 3000)):
+            req, nxt = self.kafka_request(t, 40000, nxt, corr, size)
+            pk += req
+            pk.append(packet(t + 0.01, KAFKA, 9092, ZILLA, 40000, 900 + corr * 20, nxt, struct.pack('>II', 10, corr) + b'\0' * 6))
+        ex = pl.kafka_exchanges(self.read(pk), 9092, with_size=True)
+        self.assertEqual(sorted(e[7] for e in ex), [3004] * 4)
+        table = pl.produce_size_phases(ex)
+        self.assertEqual({b: v[0] for b, v in table.items()}, {0: 1, 1: 2, 4: 1})
+        self.assertEqual(table[1][1], 6008)
+
     def test_data_gaps_on_busy_flows_only(self):
         pk = [packet(1 + i * 0.01, ZILLA, 40000, KAFKA, 9092, 1 + i * 10, 1, b'x' * 10) for i in range(30)]
         pk.append(packet(1.29 + 0.5, ZILLA, 40000, KAFKA, 9092, 5000, 1, b'x' * 10))

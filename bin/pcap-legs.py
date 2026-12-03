@@ -153,8 +153,8 @@ class SegIndex:
         return None
 
 
-def kafka_exchanges(packets, kafka_port):
-    """[(request start t, request end t, response start t, response end t, correlation id, api key, flow)] by correlation id.
+def kafka_exchanges(packets, kafka_port, with_size=False):
+    """[(request start t, request end t, response start t, response end t, correlation id, api key, flow)] by correlation id (with_size adds the request size in bytes).
 
     Requests (toward Kafka) are found by a plausible header at a segment start: length, api key (2), version (2), correlation id (4); the next request on the
     flow starts at start + 4 + length. Responses start with length and correlation id; a response is matched to the pending request with that id and the next
@@ -205,10 +205,23 @@ def kafka_exchanges(packets, kafka_port):
                 length, corr = struct.unpack('>II', head[offset:offset + 8])
                 end = rpos + 4 + length
                 if corr in requests:
-                    rs, re_, api, _, _ = requests[corr]
-                    out.append((rs, re_, ridx.time(rpos), ridx.time(end - 1), corr, api, flow))
+                    rs, re_, api, rq_start, rq_end = requests[corr]
+                    row = (rs, re_, ridx.time(rpos), ridx.time(end - 1), corr, api, flow)
+                    out.append(row + (rq_end - rq_start,) if with_size else row)
                 rpos = end
     return out
+
+
+def produce_size_phases(exchanges, bin_ms=100):
+    """{bin: (requests, bytes, sizes p10 p50 p90 p99 max)} of the Produce requests (api key 0) by the phase of their start within the second.
+
+    `exchanges` come from kafka_exchanges(..., with_size=True); the bin is the start time modulo one second in bin_ms steps.
+    """
+    sizes = collections.defaultdict(list)
+    for rs, _, _, _, _, api, _, size in exchanges:
+        if api == 0 and rs is not None:
+            sizes[int((rs % 1.0) * 1000 // bin_ms)].append(size)
+    return {b: (len(v), sum(v), [pct(v, q) for q in (0.1, 0.5, 0.9, 0.99)] + [max(v)]) for b, v in sorted(sizes.items())}
 
 
 def data_gaps(packets, port, gap_s):
@@ -224,7 +237,7 @@ def data_gaps(packets, port, gap_s):
     return sorted(out, reverse=True)
 
 
-def report(probe_path, kafka_path, mqtt_port, kafka_port, gap_ms, slow_ms, out=sys.stdout):
+def report(probe_path, kafka_path, mqtt_port, kafka_port, gap_ms, slow_ms, out=sys.stdout, sizes=False):
     w = lambda s='': print(s, file=out)
     if probe_path:
         pk = list(read_packets(probe_path))
@@ -249,7 +262,7 @@ def report(probe_path, kafka_path, mqtt_port, kafka_port, gap_ms, slow_ms, out=s
         for c in an.values():
             total.update(c)
         w(f'  TCP: retransmitted segments {total["retrans"]}, out-of-order {total["ooo"]}, duplicate ACKs {total["dupack"]} (runs of 3+: {total["dupack3"]}), flows affected {len(an)}')
-        ex = kafka_exchanges(kp, kafka_port)
+        ex = kafka_exchanges(kp, kafka_port, with_size=sizes)
         ex = [e for e in ex if None not in e[:4]]
         a = [(e[2] - e[0]) * 1000.0 for e in ex]
         b = [(e[2] - e[1]) * 1000.0 for e in ex]
@@ -258,6 +271,10 @@ def report(probe_path, kafka_path, mqtt_port, kafka_port, gap_ms, slow_ms, out=s
         w(f'  request end   -> response start: {summary(b)}')
         for e in sorted(ex, key=lambda e: -(e[2] - e[1]))[:5]:
             w(f'    {(e[2] - e[1]) * 1000:8.2f} ms (end->start), {(e[3] - e[0]) * 1000:8.2f} ms total, api {e[5]} corr {e[4]} flow {e[6][0]}:{e[6][1]} +{e[0] - t0:.2f} s')
+        if sizes:
+            w('  Produce requests by the phase of their start within the second (100 ms bins): requests, MB, request size p10/p50/p90/p99/max in KB')
+            for b, (n, total, q) in produce_size_phases(ex).items():
+                w(f'    {b * 100:4d} ms {n:8d} {total / 1e6:9.1f}   ' + ' / '.join(f'{x / 1000:.1f}' for x in q))
         gaps = data_gaps(kp, kafka_port, gap_ms / 1000.0)
         w(f'  data gaps above {gap_ms} ms on busy flows: {len(gaps)}' + ('; largest ' + ', '.join(f'{g:.0f} ms ({d})' for g, _, d, _ in gaps[:5]) if gaps else ''))
 
@@ -270,10 +287,11 @@ def main():
     p.add_argument('--kafka-port', type=int, default=9092)
     p.add_argument('--gap-ms', type=float, default=100.0)
     p.add_argument('--slow-ms', type=float, default=100.0)
+    p.add_argument('--sizes', action='store_true', help='also print the Produce request count, bytes and size percentiles per 100 ms phase of the second')
     a = p.parse_args()
     if not (a.probe or a.kafka):
         p.error('give --probe and/or --kafka')
-    report(a.probe, a.kafka, a.mqtt_port, a.kafka_port, a.gap_ms, a.slow_ms)
+    report(a.probe, a.kafka, a.mqtt_port, a.kafka_port, a.gap_ms, a.slow_ms, sizes=a.sizes)
 
 
 if __name__ == '__main__':

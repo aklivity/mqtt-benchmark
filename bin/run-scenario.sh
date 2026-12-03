@@ -64,6 +64,8 @@ REC=${REC:-$DIAG}
 OFFSET_INTERVAL_S=${OFFSET_INTERVAL_S:-10}
 # FINE_REC=1 (needs REC=1 or DIAG=1) adds the one second recorders, see docs/fine-recording.md; it costs a little CPU on the broker, Kafka and client hosts
 FINE_REC=${FINE_REC:-0}
+# THREAD_REC=1 (needs REC=1 or DIAG=1) samples every engine worker thread of the broker host every 100 ms (bin/record-threads.py, threads100/ in recorder-broker.tgz, bin/thread-phase.py reads it)
+THREAD_REC=${THREAD_REC:-0}
 CLIENT_SERIES_INTERVAL_S=${CLIENT_SERIES_INTERVAL_S:-$([ "$FINE_REC" = 1 ] && echo 1 || echo 5)}
 OUT="results/$RUN_ID"; mkdir -p "$OUT/clients" "$OUT/metrics"
 
@@ -252,6 +254,10 @@ rec_start() {
       on "$KAFKA_PUB" "mkdir -p $REC_DIR/kjmx; nohup bash $REC_DIR/record-kafka-jmx.sh $REC_DIR/kjmx 1000 > /dev/null 2>&1 < /dev/null &" < /dev/null
     fi
   fi
+  if [ "$THREAD_REC" = 1 ]; then
+    on "$BROKER_PUB" "cat > $REC_DIR/record-threads.py" < bin/record-threads.py
+    on "$BROKER_PUB" "mkdir -p $REC_DIR/threads100; sudo nohup nice -n -5 python3 $REC_DIR/record-threads.py $REC_DIR/threads100 > /dev/null 2>&1 < /dev/null &" < /dev/null
+  fi
   rec_clock
   local k   # every emqtt-bench metrics page of every client host, every CLIENT_SERIES_INTERVAL_S seconds, with the epoch ms of each read
   for k in "${!CLIENTS[@]}"; do
@@ -314,7 +320,7 @@ rec_cloudwatch() {   # EBS volume and instance EBS metrics for the run, from the
 rec_stop() {
   local h name i k
   on "$BROKER_PUB" "sudo touch $REC_DIR/broker/stop; sudo touch $REC_DIR/tmpfs/stop 2>/dev/null" < /dev/null || true
-  on "$BROKER_PUB" "touch $REC_DIR/fine/stop 2>/dev/null; true" < /dev/null || true
+  on "$BROKER_PUB" "touch $REC_DIR/fine/stop $REC_DIR/threads100/stop 2>/dev/null; true" < /dev/null || true
   on "$KAFKA_PUB" "sudo touch $REC_DIR/kafka/stop; touch $REC_DIR/offsets/stop; touch $REC_DIR/kfine/stop 2>/dev/null; touch $REC_DIR/kjmx/stop 2>/dev/null; true" < /dev/null || true
   for k in "${!CLIENTS[@]}"; do
     ont "${CLIENTS[$k]}" "touch $REC_DIR/metrics/stop; sleep 6; tar czf - -C $REC_DIR metrics" < /dev/null > "$OUT/recorder-client-$k.tgz" || true
@@ -324,7 +330,7 @@ rec_stop() {
       && on "$KAFKA_PUB" "test -e $REC_DIR/kafka/done && test -e $REC_DIR/offsets/done" < /dev/null && break
     sleep 2
   done
-  ont "$BROKER_PUB" "tar czf - -C $REC_DIR broker \$(test -d $REC_DIR/tmpfs && echo tmpfs) \$(test -d $REC_DIR/fine && echo fine)" < /dev/null > "$OUT/recorder-broker.tgz" || log "recorder: broker tarball failed"
+  ont "$BROKER_PUB" "tar czf - -C $REC_DIR broker \$(test -d $REC_DIR/tmpfs && echo tmpfs) \$(test -d $REC_DIR/fine && echo fine) \$(test -d $REC_DIR/threads100 && echo threads100)" < /dev/null > "$OUT/recorder-broker.tgz" || log "recorder: broker tarball failed"
   ont "$KAFKA_PUB" "tar czf - -C $REC_DIR kafka offsets \$(test -d $REC_DIR/kfine && echo kfine) \$(test -d $REC_DIR/kjmx && echo kjmx)" < /dev/null > "$OUT/recorder-kafka.tgz" || log "recorder: kafka tarball failed"
 }
 # IDLE_GAP_S (pubsub only): after the measurement window the publishers stop (IDLE_MODE=pause freezes the bench-pub containers, their
